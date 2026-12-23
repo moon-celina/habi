@@ -180,7 +180,8 @@ try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로
     # 2) 새 프로그램 폴더를 옆에 다 만든다(설치기가 프로그램에 두는 것과 같게)
     if (Test-Path $new) { Remove-Item $new -Recurse -Force }
     New-Item -ItemType Directory -Force $new | Out-Null
-    foreach ($d in 'agents', 'skills', '하비창') {
+    foreach ($d in 'agents', 'skills', '하비창', 'plugins') {
+        if (-not (Test-Path (Join-Path $src $d))) { continue }
         robocopy (Join-Path $src $d) (Join-Path $new $d) /E /XD logs /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "$d 복사 실패(robocopy $LASTEXITCODE)" }
     }
