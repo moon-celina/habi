@@ -1,8 +1,0 @@
-{
-  "name": "habi-mods",
-  "owner": { "name": "하비" },
-  "metadata": { "description": "하비와 함께 설치하는 도구 (C:\\HABI 폴더에서만 켜짐)" },
-  "plugins": [
-    { "name": "model-router", "source": "./model-router", "description": "실제로 답한 모델을 상태 줄에 보여 준다(루루). 모델 자동 선택은 꺼진 채로 시작" }
-  ]
-}

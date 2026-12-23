@@ -1,7 +1,7 @@
 # 하비 상태 훅을 Claude Code 프로젝트 설정(C:\HABI\.claude\settings.json, 결정 154)에 넣고 빼기. install.ps1·uninstall.ps1이 부른다.
-#   python 훅설정.py install   --settings <settings.json> --python <python.exe> --script <상태알림.py> [--plugins <프로그램\plugins> --user-settings <~\.claude\settings.json>]
-# - --plugins: 루루(model-router)를 이 프로젝트에서만 켠다(결정 159): extraKnownMarketplaces "habi-mods"(directory) + enabledPlugins "model-router@habi-mods".
-#   사용자 설정(읽기만)에 다른 곳의 model-router가 이미 켜져 있으면 둘이 겹치지 않게 하비 쪽은 켜지 않는다.
+#   python 훅설정.py install   --settings <settings.json> --python <python.exe> --script <상태알림.py>
+#   python 훅설정.py strip-plugins --settings <settings.json>   판 18까지 넣던 루루(habi-mods 마켓·model-router@habi-mods)만 뺀다(결정 181, 159의 루루 취소)
+# - install·uninstall도 하비가 넣었던 루루 줄(habi-mods)을 함께 뺀다. 사용자가 따로 넣은 다른 마켓·플러그인은 그대로.
 #   python 훅설정.py uninstall --settings <settings.json>
 # - 남의 설정은 그대로 두고 하비 훅만 더하고 뺀다(하비 훅 = args 끝이 상태알림.py인 것).
 # - 처음 넣을 때 원래 파일을 settings.json.hanabiz_backup으로 남기고, 뺄 때 하비 것을 뺀 결과가 원래와 같으면 원래 파일을 글자 그대로 되돌린다.
@@ -58,14 +58,6 @@ def strip_plugins(cfg):
     return cfg
 
 
-def other_router_on(user_settings):
-    try:
-        ep = read(user_settings).get("enabledPlugins") or {}
-    except (ValueError, OSError):
-        return False
-    return any(k.startswith("model-router@") and not k.endswith("@" + MKT) and v for k, v in ep.items())
-
-
 def read(path):
     if not os.path.exists(path):
         return {}
@@ -103,16 +95,17 @@ def main(argv):
                 entry = {"matcher": g["matcher"]} if "matcher" in g else {}
                 entry["hooks"] = [h]
                 hooks.setdefault(ev, []).append(entry)
-        note = ""
-        if opt.get("--plugins"):
-            cfg.setdefault("extraKnownMarketplaces", {})[MKT] = {"source": {"source": "directory", "path": opt["--plugins"]}}
-            if other_router_on(opt.get("--user-settings", "")):
-                note = ", 루루는 사용자 설정에 이미 켜져 있어 하비 쪽은 켜지 않음"
-            else:
-                cfg.setdefault("enabledPlugins", {})["model-router@" + MKT] = True
-                note = ", 루루 켬"
         write(path, cfg)
-        print(f"하비 훅 {sum(len(v) for v in EVENTS.values())}개 넣음{note}")
+        print(f"하비 훅 {sum(len(v) for v in EVENTS.values())}개 넣음")
+        return 0
+    if cmd == "strip-plugins":
+        if not os.path.exists(path):
+            return 0
+        before = json.dumps(cfg, sort_keys=True)
+        cfg = strip_plugins(cfg)
+        if json.dumps(cfg, sort_keys=True) != before:
+            write(path, cfg)
+            print("루루(habi-mods) 설정 뺌")
         return 0
     if cmd == "uninstall":
         cleaned = strip_ours(cfg)
