@@ -3,7 +3,7 @@
 #   python 상태알림.py --doing "호텔 사진 찾는 중"      하비(hanabiz-helper)가 지금 하는 일 한 줄을 넣는다(--state 03 도 가능)
 #   python 상태알림.py --open                         하비 창 켜기(이미 켜져 있으면 아무것도 안 함)
 #   pythonw 상태알림.py --start                       바탕화면 '하비': 하비 창 켜기 + 클로드 앱에서 하비 대화 열기(결정 135·136)
-#   pythonw 상태알림.py --talk last|new|<대화 id>      클로드 앱에서 마지막 하비 대화 / 새 대화 / 그 대화로 가기(결정 137)
+#   pythonw 상태알림.py --talk last|new|suggest|<대화 id>  클로드 앱에서 마지막 하비 대화 / 새 대화 / 제안하기 대화(결정 185) / 그 대화로 가기(결정 137)
 # 무슨 일이 있어도 종료 코드 0: 알림이 실패해도 Claude 작업은 멈추지 않는다. 오류는 {로그}\상태알림.log에만.
 # 하비 세션만 다룬다: agent_type이 hanabiz-helper인 훅(--agent 창 또는 하비를 부른 하위 작업)과, 그 하비 창 세션 안의 하위 작업.
 import json, os, re, shutil, subprocess, sys, time
@@ -34,6 +34,7 @@ STATE_FILE = os.path.join(_PROG_AREA, _T["하비프로그램"]["상태"])
 TALKS_FILE = os.path.join(_PROG_AREA, _T["하비프로그램"]["대화목록"])   # 하비 대화(세션) id·작업 폴더·행사·마지막 시각 (결정 137)
 EVENTS_DIR = _T["맨위"]["행사별작업"]                                     # 행사 폴더들이 있는 폴더 이름
 NEW_TALK_TEXT = "하비야, 새 일 시작할게"          # 새 대화 칸에 미리 넣는 글(사용자가 Enter만 누르면 하비가 인사)
+SUGGEST_TEXT = "하비야, 제안할게"               # 제안하기 대화(결정 185): 하비가 이 말을 보면 제안 모드로 인터뷰(hanabiz-helper 14절)
 LOG_FILE = os.path.join(_PROG_AREA, _T["하비프로그램"]["로그"], "상태알림.log")
 WINDOW_PS1 = os.path.join(HERE, "하비창", "하비창.ps1")
 MUTEX = "Local\\HabiStatusWindow"                 # 하비창.ps1과 같은 이름
@@ -221,9 +222,9 @@ def front_claude_app():
 
 
 def talk(which):
-    """which = last | new | <대화 id>. 이어갈 대화가 있으면 그 대화를, 없으면 새 하비 대화를 연다."""
+    """which = last | new | suggest | <대화 id>. 이어갈 대화가 있으면 그 대화를, 없으면 새 하비 대화를 연다. suggest = 늘 새 제안하기 대화"""
     ss = load_talks()["sessions"]
-    s = None if which == "new" else (ss[0] if which == "last" and ss else next((x for x in ss if x.get("id") == which), None))
+    s = None if which in ("new", "suggest") else (ss[0] if which == "last" and ss else next((x for x in ss if x.get("id") == which), None))
     if s:
         name = s.get("event") or s.get("title") or "하비"
         exe = shutil.which("claude")
@@ -243,9 +244,10 @@ def talk(which):
         front_claude_app()
         say(f"왼쪽 목록에서 '{name}' 눌러 주세요")
         return
-    url = "claude://code/new?folder=" + quote(ROOT, safe="") + "&q=" + quote(NEW_TALK_TEXT, safe="")
+    text = SUGGEST_TEXT if which == "suggest" else NEW_TALK_TEXT
+    url = "claude://code/new?folder=" + quote(ROOT, safe="") + "&q=" + quote(text, safe="")
     os.startfile(url)   # 공식 링크: 새 Code 대화(폴더 확인 창이 한 번 뜸) + 입력 칸에 글을 미리 넣음
-    say("안녕하세요! 하비예요")
+    say("제안을 들려주세요" if which == "suggest" else "안녕하세요! 하비예요")
 
 
 def window_running():

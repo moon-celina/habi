@@ -56,16 +56,18 @@ function New-Link($path, $target, $arguments, $desc, [int]$style = 1) {
 }
 $links = @()
 $habiArgs = "`"$(Join-Path $prog '상태알림.py')`" --start"
+$sugArgs = "`"$(Join-Path $prog '상태알림.py')`" --talk suggest"   # 결정 185
 $updArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $prog 'update.ps1')`" -Show"
 $chkArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $prog '점검모으기.ps1')`""
 $shortcut = $null
 if ($pyw -and (Test-Path $pyw)) {
     $shortcut = New-Link (Join-Path $desktop '하비.lnk') $pyw $habiArgs '하비 (하나비즈 업무 도우미)'
     $links += New-Link (Join-Path $menuDir '하비.lnk') $pyw $habiArgs '하비 (하나비즈 업무 도우미)'
+    $links += New-Link (Join-Path $menuDir '하비에게 제안하기.lnk') $pyw $sugArgs '하비에게 바라는 기능·고칠 점·오류 알리기(노션 기능 제안하기로)'
 } else { $out += "[확인] 파이썬이 없어 '하비' 바로가기를 만들지 않음" }
 $links += New-Link (Join-Path $menuDir '하비 지금 업데이트.lnk') 'powershell.exe' $updArgs '하비 새 판 받기' 7
 $links += New-Link (Join-Path $menuDir '하비 점검.lnk') 'powershell.exe' $chkArgs '하비 점검 파일 만들기(대표에게 보낼 것)' 7
-$out += "바로가기: 바탕화면 '하비', 시작 메뉴 '하비' 폴더(3개)"
+$out += "바로가기: 바탕화면 '하비', 시작 메뉴 '하비' 폴더($(@($links).Count)개)"
 
 # 2b) 그 밖에 하비가 만든 바로가기(시작프로그램의 '하비 업데이트' 등)도 아이콘 경로가 다르면 새 아이콘으로
 foreach ($l in @($man.links)) {

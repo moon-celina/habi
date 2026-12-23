@@ -6,7 +6,7 @@
 #   칸 비율로 미리 자르기: photo_tool.ps1 -Crop "<사진>" -Slot 사진_관광지1 -Focus top -Out "<새 파일.jpg>"
 # -Slot 은 사진 칸 이름(템플릿에서 크기를 읽음) 또는 너비,높이(pt). 템플릿은 스킬의 template\안내문_템플릿.pptx,
 #   내용.json에 "template"을 따로 썼으면 -Template "<그 pptx>"를 같이 적는다.
-# 기록: -Out 이 있는 결과 폴더의 기록\ (사진\ 안이면 한 칸 위), 없으면 {기록}
+# 기록: -Out 이 결과 폴더 틀 안({결과.사진} 등)이면 그 결과 폴더의 {결과.기록}, 틀 밖이면 그 폴더의 기록\, -Out 없으면 {기록}
 param([string]$Find, [string]$Get, [string]$Sheet, [string]$Crop, [Alias('Slot')][string]$SlotText, [switch]$List, [string]$Template,
       [ValidateSet('center','top','bottom','left','right')][string]$Focus = 'center', [string]$Out)
 
@@ -24,7 +24,7 @@ $sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType)
 $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
 . $hp; $HB = Get-HabiPaths
 $logDir = $HB['기록']
-if ($Out) { $d = Split-Path $Out -Parent; if ((Split-Path $d -Leaf) -eq '사진') { $d = Split-Path $d -Parent }; $logDir = Join-Path $d '기록' }
+if ($Out) { $d = Split-Path $Out -Parent; $r = Find-HabiResultRoot $d; $logDir = if ($r) { (Get-HabiResultDirs $r)['기록'] } else { Join-Path $d '기록' } }
 $logFile = Join-Path $logDir ("photo_tool_{0}.log" -f (Get-Date -Format 'yyMMdd'))
 function Log($m) { Write-Host $m; New-Item -ItemType Directory -Force $logDir | Out-Null; Add-Content $logFile "$(Get-Date -Format 'HH:mm:ss') $m" -Encoding UTF8 }
 function Stop-With($m) { Log "오류: $m"; exit 2 }

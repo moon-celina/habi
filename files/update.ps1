@@ -7,6 +7,7 @@
 #    기본 템플릿·추가 페이지 사본 — 단, 안 고친 사본만 새 판으로(결정 122)), 프로그램 안의 하비창\피할창.txt(사용자가 고침). 바꾼 뒤 정말 그대로인지 확인한다.
 #  - 폴더 자리(결정 174~178): 이름은 경로표.json 한 곳에. 지난번 표(설치 기록의 '경로', 판 17 이하는 경로표의 '판17까지_자리')와 다르면 먼저 옮긴다(Move-Layout).
 #    사용자 파일은 복사 → 해시 대조 → 옛 것 정리. 열린 파일은 남기고 다음 실행 때 다시. 옛 자리 안내 파일은 남기지 않는다.
+#  - 행사 결과 폴더 안(결정 183·184): 판 19까지 한 폴더에 모아 둔 것을 경로표 '기능결과틀'대로 나눈다(Tidy-Results). 하비가 만든 이름만, 같은 방식(복사 → 해시 → 정리)
 #  - 파일이 잠겨(하비·PowerPoint가 쓰는 중) 바꾸지 못하면 이번엔 건너뛰고 다음 기회(위험 13). 켜 둔 하비 창은 바꾼 뒤 다시 켠다.
 #  - 결과는 {업데이트기록} 에 한 줄씩.
 # 명령:
@@ -166,6 +167,38 @@ function Write-ClaudeMd($man) {
     [IO.File]::WriteAllLines($md, [string[]]$txt, (New-Object Text.UTF8Encoding $false))
     Hide-Fixed
 }
+# 행사 결과 폴더 정리(결정 183·184): 맨 위엔 가장 높은 _v<n>.pptx 하나, 옛 판은 {결과.이전판}, PNG_…_v<n> → {결과.미리보기}\v<n>, 내용*.json → {결과.내용},
+#  기록·사진·조사메모.md → {결과.작업} 아래 같은 이름, 원본\ 파일 이름으로 시작하는 .md·.txt(글로 바꾼 것) → {결과.읽은자료}.
+#  그 밖(사용자 파일)은 맨 위에 그대로 두고, 옮긴 실행에서 한 번 알린다. 매 실행 다시 보므로 열려 있던 파일은 다음에 옮긴다
+function Tidy-Results {
+    $t = Get-HabiTable; $script:tidyDone = 0; $script:tidyEx = ''
+    if (-not (Test-Path -LiteralPath $HB['행사별작업'])) { return }
+    foreach ($e in @(Get-ChildItem -LiteralPath $HB['행사별작업'] -Directory -Force)) {
+        $orig = Join-Path $e.FullName $HB['이름.원본']
+        $src = @(if (Test-Path -LiteralPath $orig) { Get-ChildItem -LiteralPath $orig -File -Force | ForEach-Object { $_.BaseName } | Where-Object { $_ } })
+        foreach ($fid in @($t.기능.PSObject.Properties.Name)) {
+            $F = Join-Path $e.FullName $HB["이름.$fid"]; if (-not (Test-Path -LiteralPath $F -PathType Container)) { continue }
+            $R = Get-HabiResultDirs $F; $before = $script:mvDone; $odd = @()
+            $items = @(Get-ChildItem -LiteralPath $F -Force | Where-Object { $_.FullName -ne $R['이전판'] -and $_.FullName -ne $R['작업'] })
+            $top = @($items | Where-Object { -not $_.PSIsContainer -and $_.Name -notlike '~$*' -and (Get-HabiPptVersion $_.Name) -ge 0 } | Sort-Object { Get-HabiPptVersion $_.Name }, LastWriteTime) | Select-Object -Last 1
+            foreach ($x in $items) {
+                $n = $x.Name; $to = $null
+                if ($x.PSIsContainer) {
+                    if ($n -match '^PNG_.*_v(\d+)$') { $to = Join-Path $R['미리보기'] "v$($Matches[1])" }
+                    elseif ($n -like 'PNG_*') { $to = Join-Path $R['미리보기'] $n.Substring(4) }
+                    elseif ($n -eq '기록') { $to = $R['기록'] } elseif ($n -eq '사진') { $to = $R['사진'] }
+                }
+                elseif ($n -like '~$*') { continue }   # PowerPoint가 연 동안 만드는 잠금 파일
+                elseif ((Get-HabiPptVersion $n) -ge 0) { if ($n -eq $top.Name) { continue }; $to = Join-Path $R['이전판'] $n }
+                elseif ($n -match '^내용.*\.json$') { $to = Join-Path $R['내용'] $n }
+                elseif ($n -eq (Split-Path $R['조사메모'] -Leaf)) { $to = $R['조사메모'] }
+                elseif ($x.Extension -in '.md', '.txt' -and @($src | Where-Object { $n.StartsWith($_) }).Count) { $to = Join-Path $R['읽은자료'] $n }
+                if ($to) { $m0 = $script:mvDone; Move-Tree $x.FullName $to '행사'; if ($script:mvDone -gt $m0 -and -not $script:tidyEx) { $script:tidyEx = "$($e.Name)\$($HB["이름.$fid"])\$n" } } else { $odd += "$($e.Name)\$($HB["이름.$fid"])\$n" }
+            }
+            if ($script:mvDone -gt $before) { $script:tidyDone += $script:mvDone - $before; $odd }
+        }
+    }
+}
 function Move-Layout {
     $man = Get-Man; $old = Get-OldRel $man; $newRel = (Get-HabiRel).옮길것
     $script:mvDone = 0; $script:mvLeft = @(); $script:mvWhy = ''
@@ -186,7 +219,7 @@ function Move-Layout {
     $mapEvent = { param($r) $parts = @($r -split '\\', 3); if ($parts.Count -ge 2 -and $inner.ContainsKey($parts[1])) { $parts[1] = $inner[$parts[1]] }; $parts -join '\' }
     $oldAbs = @($old.Values | ForEach-Object { & $abs $_ })
     foreach ($k in @($newRel.Keys)) {
-        if ($k -like '이름.*' -or $k -in '프로그램', '이전판' -or -not $old.ContainsKey($k) -or $old[$k] -eq $newRel[$k]) { continue }
+        if ($k -like '이름.*' -or $k -like '결과.*' -or $k -in '프로그램', '이전판' -or -not $old.ContainsKey($k) -or $old[$k] -eq $newRel[$k]) { continue }
         $o = & $abs $old[$k]; $n = & $abs $newRel[$k]
         if (Test-Path -LiteralPath $o) { Move-Tree $o $n $k $(if ($k -eq '행사별작업') { $mapEvent }) }
         $ext = [IO.Path]::GetExtension($o)   # 날짜 붙은 형제(기본템플릿_출발전안내문_241223.pptx 등)도 같은 폴더로
@@ -195,6 +228,7 @@ function Move-Layout {
     if ($inner.Count -and (Test-Path -LiteralPath $HB['행사별작업'])) {   # 행사 폴더 자리는 그대로이고 안쪽 이름만 바뀐 경우
         foreach ($e in @(Get-ChildItem -LiteralPath $HB['행사별작업'] -Directory -Force)) { foreach ($o in @($inner.Keys)) { $s = Join-Path $e.FullName $o; if (Test-Path -LiteralPath $s) { Move-Tree $s (Join-Path $e.FullName $inner[$o]) '행사' } } }
     }
+    $odd = @(Tidy-Results)   # 결과 폴더 안 정리(결정 183·184)
     $same = $man -and $man.PSObject.Properties['경로'] -and (($man.경로 | ConvertTo-Json -Compress) -eq ([pscustomobject]$newRel | ConvertTo-Json -Compress))
     if (-not $progMoves.Count -and -not $script:mvDone -and -not $script:mvLeft.Count -and $same) { return '' }   # 할 일 없음
     # 3) 새 자리로 다시 잇기: 클로드 연결·상태 훅·예약 작업·바로가기(설치기가 부를 때는 설치기가 함)
@@ -230,6 +264,8 @@ function Move-Layout {
     if ($script:movedFrom -and -not $MoveOnly -and (Test-Path -LiteralPath (Join-Path $prog '하비경로.ps1'))) { $env:HABI_MIGRATING = '1'; $sc = Fix-Shortcuts; $env:HABI_MIGRATING = $null; if ($sc) { $did += '바로가기' } }
     if ($win) { Restart-Window $win }
     $m = "폴더 정리(결정 174~178): 파일 $($script:mvDone)개 새 자리로$(if ($script:movedFrom) { ', 프로그램 폴더 옮김' })$(if ($did.Count) { ' · ' + ($did -join ' · ') })"
+    if ($script:tidyDone) { $m += " · 결과 폴더 틀(결정 183): $($script:tidyDone)개(예: $($script:tidyEx))" }
+    if ($odd.Count) { $m += " · [확인] 하비가 만든 이름이 아니라 결과 폴더 맨 위에 그대로 둔 파일 $($odd.Count)개(예: $($odd[0]))" }
     if ($script:mvLeft.Count) { $m += " · [확인] 열려 있어 못 옮긴 파일 $($script:mvLeft.Count)개(다음 실행 때 다시, 예: $($script:mvLeft[0]), $($script:mvWhy))" }
     $m
 }
@@ -295,7 +331,8 @@ if ($Migrate) {
 $tmp = $HB['업데이트임시']; $new = $HB['새판폴더']
 $script:last = ''; $code = 0; $win = @()
 try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로 끝냄
-    $lm = Move-Layout; if ($lm) { Write-Rec $lm }; $rr = Remove-Ruru; if ($rr) { Write-Rec $rr }   # 폴더 자리·루루 빼기 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
+    $lm = Move-Layout; if ($lm) { Write-Rec $lm }; $rr = Remove-Ruru; if ($rr) { Write-Rec $rr }
+    $sg = Join-Path $prog '하비창\제안보내기.ps1'; if (Test-Path -LiteralPath $sg) { try { $sgMsg = @(& $sg -Retry) -join ' '; if ($sgMsg) { Write-Rec $sgMsg } } catch { Write-Rec "[확인] 보내지 못한 제안 다시 보내기 실패: $($_.Exception.Message)" } }   # 결정 187: 못 보낸 제안은 로그인·매일 다시   # 폴더 자리·루루 빼기 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
     if (-not (Test-Path $prog)) { throw '하비가 설치되어 있지 않습니다(프로그램 폴더 없음).' }
     foreach ($d in $work, $prog, (Join-Path $cl 'agents'), (Join-Path $cl 'skills')) { $ln = Get-LinkedAncestor $d; if ($ln) { throw "$d 가 링크 폴더($ln) 안에 있어 업데이트하지 않습니다(다른 곳 파일 보호). 망치에게 알려 주세요." } }
     if (Shortcut-Due) { Write-Rec "바로가기 맞춤(판 $((Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim())): $(Fix-Shortcuts)" }
