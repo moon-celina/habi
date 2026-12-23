@@ -112,7 +112,7 @@ if ($Channel) { [IO.File]::WriteAllText((Join-Path $work '채널.txt'), $Channel
 $logoSrc = Join-Path (Split-Path $here -Parent) '로고'; $logoDir = Join-Path $work '로고'
 if (Test-Path (Join-Path $logoSrc '*.png')) { New-Item -ItemType Directory -Force $logoDir | Out-Null; Copy-Item (Join-Path $logoSrc '*.png') $logoDir -Force; $ok += "회사 로고: $logoDir" }
 $imgSrc = Join-Path (Split-Path $here -Parent) '그림'; $imgDir = Join-Path $work '그림'   # 남이 만든 공항 지도·물품 사진(결정 151): 처음 설치 파일에만
-if (Test-Path (Join-Path $imgSrc '그림_목록.txt')) { New-Item -ItemType Directory -Force $imgDir | Out-Null; Copy-Item (Join-Path $imgSrc '*') $imgDir -Force; $ok += "사내 그림: $imgDir" }
+if (Test-Path (Join-Path $imgSrc '그림_목록.txt')) { New-Item -ItemType Directory -Force $imgDir | Out-Null; Copy-Item (Join-Path $imgSrc '*') $imgDir -Recurse -Force; $ok += "사내 그림: $imgDir" }
 elseif (-not (Test-Path (Join-Path $imgDir '그림_목록.txt'))) { $warn += "'그림' 폴더가 없습니다. 처음 설치 파일을 압축을 푼 그대로 다시 실행해 주세요. 없으면 공항 지도·반입 물품 사진 칸이 '그림 자리'로 남습니다." }
 if (-not (Test-Path (Join-Path $logoSrc '*.png')) -and -not (Test-Path (Join-Path $logoDir '*.png'))) { $warn += "회사 로고 폴더가 없습니다. 처음 설치 파일(노션 첨부)을 압축을 푼 그대로(설치하기.bat 옆에 '로고' 폴더) 다시 실행해 주세요. 로고 없이 만들면 로고 칸이 빠집니다." }
 foreach ($m in @(& (Join-Path $prog 'update.ps1') -SyncTemplate -HabiRoot $work -ClaudeDir $cl)) { if ($m) { $warn += "기본 템플릿: $m" } }

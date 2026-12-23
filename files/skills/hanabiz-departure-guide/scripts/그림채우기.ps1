@@ -1,6 +1,6 @@
 ﻿# 사내만 그림 채우기 (대표 결정 151). 공개 템플릿의 '그림 자리' 그림을 C:\HABI\그림\ 의 실제 그림으로 바꾼 pptx를 만든다.
 #   그림채우기.ps1 -In <pptx> -Out <pptx>     (In과 Out이 같아도 된다)
-#   - C:\HABI\그림\그림_목록.txt 한 줄 = <pptx 안 이름>|<파일>|<자리 그림 MD5>|<무엇>. 자리 그림 MD5가 맞는 칸만 바꾼다(이미 채운 파일·고친 칸은 그대로).
+#   - C:\HABI\그림\그림_목록.txt 한 줄 = <pptx 안 이름>|<파일>|<자리 그림 MD5>|<무엇>. 자리 그림 MD5가 맞는 그림만 바꾼다(pptx 안 이름은 안 봄)(이미 채운 파일·고친 칸은 그대로).
 #   - 그림 폴더·파일이 없으면 그 칸은 '그림 자리'로 두고 한 줄 알린다(알릴 것이 없으면 아무것도 내보내지 않음).
 param([Parameter(Mandatory)][string]$In, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
@@ -16,7 +16,7 @@ $z = [IO.Compression.ZipFile]::Open($tmp, 'Update')
 try {
     foreach ($e in @($z.Entries | Where-Object { $_.FullName -like 'ppt/media/*' })) {
         $s = $e.Open(); $h = -join ($md5.ComputeHash($s) | ForEach-Object { $_.ToString('X2') }); $s.Close()
-        $r = $rows | Where-Object { $_[0] -eq $e.FullName -and $_[2] -eq $h } | Select-Object -First 1
+        $r = $rows | Where-Object { $_[2] -eq $h } | Select-Object -First 1   # 자리 그림 MD5로만 찾음: 판 17에서 pptx 안 이름이 바뀌어도 옛 목록 그대로 맞음
         if (-not $r) { continue }
         $f = Join-Path $dir $r[1]
         if (-not (Test-Path -LiteralPath $f)) { $left++; continue }
