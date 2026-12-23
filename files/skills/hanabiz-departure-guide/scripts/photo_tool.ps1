@@ -16,7 +16,7 @@ Add-Type -AssemblyName System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 $skill = Split-Path $PSScriptRoot -Parent
-if (-not $Template) { $Template = Join-Path $skill 'template\안내문_템플릿.pptx' }
+$addTpl = $null; if (-not $Template) { $Template = Join-Path $skill 'template\안내문_템플릿.pptx'; $addTpl = Join-Path $skill 'template\추가 페이지\추가 페이지.pptx' }   # 판 17: 추가 페이지 칸도 같이 본다
 if ($Out) { $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out) }
 # 스킬 폴더에는 아무것도 만들지 않는다
 $logDir = Join-Path $(if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }) '기록'
@@ -80,15 +80,15 @@ function Cover-Text($c) { (@($c | ForEach-Object { '{0} {1:N0}%(위에서 {2:N0}
 
 $Cover = @()
 if ($List) {
-    foreach ($s in Read-Slots $Template) {
-        $t = '{0}장  {1}  {2:N0}x{3:N0}pt  비율 {4:N2}' -f $s.Slide, $s.Name, $s.W, $s.H, ($s.W / $s.H)
+    foreach ($s in @(Read-Slots $Template | ForEach-Object { $_ | Add-Member -NotePropertyName Pre -NotePropertyValue '기본 ' -PassThru }) + @(if ($addTpl -and (Test-Path $addTpl)) { Read-Slots $addTpl | ForEach-Object { $_ | Add-Member -NotePropertyName Pre -NotePropertyValue '추가 ' -PassThru } })) {
+        $t = $s.Pre + '{0}장  {1}  {2:N0}x{3:N0}pt  비율 {4:N2}' -f $s.Slide, $s.Name, $s.W, $s.H, ($s.W / $s.H)
         if ($s.Cover.Count) { $t += '  ※ 가려지는 곳: ' + (Cover-Text $s.Cover) }
         Write-Host $t
     }
     exit 0
 }
 if ($SlotText -and $SlotText -notmatch '^[\d.,x ]+$') {   # 칸 이름이면 템플릿에서 크기를 읽는다
-    $hit = @(Read-Slots $Template | Where-Object { $_.Name -eq $SlotText }) | Select-Object -First 1
+    $hit = @(@(Read-Slots $Template) + @(if ($addTpl -and (Test-Path $addTpl)) { Read-Slots $addTpl }) | Where-Object { $_.Name -eq $SlotText }) | Select-Object -First 1
     if (-not $hit) { Stop-With "템플릿에 '$SlotText' 칸이 없습니다. photo_tool.ps1 -List 로 이름을 확인하세요. ($Template)" }
     $Slot = @($hit.W, $hit.H); $Cover = @($hit.Cover)
     Log ('칸 {0}: {1:N0}x{2:N0}pt, 비율 {3:N2}{4}' -f $SlotText, $hit.W, $hit.H, ($hit.W / $hit.H), $(if ($Cover.Count) { '  ※ 가려지는 곳: ' + (Cover-Text $Cover) } else { '' }))

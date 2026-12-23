@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $skill = Split-Path $PSScriptRoot -Parent
 $defaultTemplate = Join-Path $skill 'template\안내문_템플릿.pptx'
 $regDir = Join-Path $skill 'template\지역별 페이지'   # 지역별 페이지(결정 106): <지역>.pptx + <지역>.json(자동으로 붙는 장·목차 글)
+$addFile = Join-Path $skill 'template\추가 페이지\추가 페이지.pptx'   # 추가 페이지(결정 164·166): 기본 템플릿에 없는 장. 내용.json {"add": n}
 $habi = if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }   # 작업 폴더(결정 127). 시험 때만 HABI_HOME으로 바꾼다
 $mapOnlyTemplate = $Map -and $Template   # -Map -Template <파일>: 그 파일 지도만 옆에 만든다
 if (-not $Template) { $Template = $defaultTemplate }
@@ -128,7 +129,7 @@ function Check-Deck($pres) {
                 if ($txt -match '\[(?! )[^\]]{1,90}\]|\{\{[^}]{1,40}\}\}') { [void]$issues.Add("${no}쪽: 자리표시가 남음 '$($Matches[0])' ($($sh.Name))") }
                 if ($sh.Name -like '관광지*' -and $txt -match '\d\s*일차|\d{1,2}:\d{2}') { [void]$issues.Add("${no}쪽: 관광지 장에 방문 일자·시각 '$($Matches[0])' ($($sh.Name)) → 넣지 않는다(대표 결정 19)") }
                 if ($txt -match '출발 전 공식 확인|확인 필요') { [void]$issues.Add("${no}쪽: '확인' 문구가 남음 ($($sh.Name))") }
-                if ($txt -match '^\s*(사진|지도|그림|QR) 자리') { [void]$issues.Add("${no}쪽: 사진 칸이 비어 있음 ($($sh.Name)) → 사진을 넣거나, 끝까지 없으면 사용자가 직접 넣을 칸으로 알리기") }
+                if ($txt -match '^\s*(사진|지도|그림|QR) 자리') { [void]$issues.Add("${no}쪽: 사진 칸이 비어 있음 ($($sh.Name)) → 사진_고르기.md 순서(공식 → 현지어 이미지 검색)로 찾아 넣기. 빈칸으로 넘기지 않음(R39·결정 171)") }
                 if ($sh.Name -ne '쪽번호' -and $sh.Name -notlike '목차_*' -and $txt -match '\d+\s*쪽') { [void]$issues.Add("${no}쪽: 본문에 쪽 번호 '$($Matches[0])' ($($sh.Name)) → 쪽 번호 대신 장 이름으로 (대표 결정 112)") }
                 foreach ($run in $tr.Runs()) { if ($sh.Name -like '*_STEP') { break }; if ($run.Text.Trim() -and $run.Font.Size -lt 9) { [void]$issues.Add("${no}쪽: 9pt보다 작은 글자 $($run.Font.Size)pt '$($run.Text.Trim())' ($($sh.Name))"); break } }
             }
@@ -149,6 +150,7 @@ try {
       if ($mapOnlyTemplate) { [void]$jobs.Add(@($Template, (Join-Path (Split-Path $Template -Parent) ([IO.Path]::GetFileNameWithoutExtension($Template) + '_지도.txt')))) }
       else {
           [void]$jobs.Add(@($Template, (Join-Path $skill 'template\템플릿_지도.txt')))
+          if (Test-Path $addFile) { [void]$jobs.Add(@($addFile, (Join-Path (Split-Path $addFile) '추가 페이지_지도.txt'))) }
           foreach ($f in @(Get-ChildItem $regDir -Filter *.pptx -ErrorAction SilentlyContinue)) { [void]$jobs.Add(@($f.FullName, (Join-Path $regDir ($f.BaseName + '_지도.txt')))) }
       }
       foreach ($job in $jobs) {
@@ -199,26 +201,54 @@ try {
     $i = 0; foreach ($s in $pres.Slides) { $i++; $srcId["$i"] = $s.SlideID }
     $tplCount = $i
 
-    # 지역별 페이지(결정 106~108): 최상위 "region": "일본"이면 그 지역의 자동 장(세관·전자입국신고)을 입국 안내 장 앞에 붙인다.
-    # slides 안 {"region": "일본", "from": 3}처럼 직접 넣은 장은 적힌 자리에 들어간다.
-    $items = New-Object Collections.ArrayList; foreach ($it in @($cfg.slides)) { [void]$items.Add($it) }
+    # 장 묶음(팩): 템플릿 밖 파일의 장을 끼워 쓴다. 열쇠 = <팩>_<n>
+    #   {"add": n}  = 추가 페이지 n장(결정 164·166) → 팩 '추가'
+    #   {"file": "<pptx>", "from": n} = 내 양식 등 다른 파일 n장(결정 168~170) → 팩 '양식'
+    #   {"region": "일본", "from": n} = 지역별 페이지(결정 106~108). 최상위 "region": "일본"이면 그 지역의 자동 장(세관·전자입국신고)을 입국 안내 장 앞에 붙인다.
+    $items = New-Object Collections.ArrayList
+    $packPath = @{}
+    foreach ($it in @($cfg.slides)) {
+        if ($null -ne $it.add) { $it = [pscustomobject]@{ region = '추가'; from = [int]$it.add; replace = $it.replace; text = $it.text; tables = $it.tables; pictures = $it.pictures; delete = $it.delete; toc = $it.toc }; $packPath['추가'] = $addFile }
+        elseif ($it.file) { $fp = [Environment]::ExpandEnvironmentVariables([string]$it.file); if (-not [IO.Path]::IsPathRooted($fp)) { $fp = Join-Path $specDir $fp }; if ($packPath['양식'] -and $packPath['양식'] -ne $fp) { throw "file 장은 한 파일만 쓸 수 있습니다: $fp" }; $packPath['양식'] = $fp; $it = [pscustomobject]@{ region = '양식'; from = [int]$it.from; replace = $it.replace; text = $it.text; tables = $it.tables; pictures = $it.pictures; delete = $it.delete; toc = $it.toc } }
+        [void]$items.Add($it)
+    }
+    function Item-Key($it) { if ($it.region) { "$($it.region)_$([int]$it.from)" } else { "$([int]$it.from)" } }
+    function Is-Region($it) { $it.region -and $it.region -notin '추가', '양식' }   # 진짜 지역 장(목차 줄을 다음 장 앞에 끼우는 장)
     $regCfg = @{}
     $regions = @(@($cfg.region) + @(foreach ($it in $items) { $it.region }) | Where-Object { $_ } | Select-Object -Unique)
     foreach ($r in $regions) {
-        $rp = Join-Path $regDir "$r.pptx"; $rj = Join-Path $regDir "$r.json"
-        if (-not (Test-Path $rp)) { throw "지역별 페이지 '$r'이(가) 없습니다: $rp" }
-        $regCfg[$r] = if (Test-Path $rj) { Get-Content $rj -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+        $rp = if ($packPath[$r]) { $packPath[$r] } else { Join-Path $regDir "$r.pptx" }; $rj = Join-Path $regDir "$r.json"
+        if (-not (Test-Path -LiteralPath $rp)) { throw "$(if ($r -eq '추가') { '추가 페이지' } elseif ($r -eq '양식') { '내 양식 파일' } else { "지역별 페이지 '$r'" })이(가) 없습니다: $rp" }
+        $regCfg[$r] = if (-not $packPath[$r] -and (Test-Path $rj)) { Get-Content $rj -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
         $before = $pres.Slides.Count; [void]$pres.Slides.InsertFromFile($rp, $before)
         for ($k = $before + 1; $k -le $pres.Slides.Count; $k++) { $srcId["${r}_$($k - $before)"] = $pres.Slides.Item($k).SlideID }
     }
     if ($cfg.region -and $regCfg[$cfg.region]) {
         $r = [string]$cfg.region; $rc = $regCfg[$r]
-        $at = -1; for ($k = 0; $k -lt $items.Count; $k++) { if (-not $items[$k].region -and ([int]$items[$k].from -in @($rc.앞에))) { $at = $k; break } }
+        $at = -1; for ($k = 0; $k -lt $items.Count; $k++) { if (-not (Is-Region $items[$k]) -and ((Item-Key $items[$k]) -in @($rc.앞에 | ForEach-Object { [string]$_ }))) { $at = $k; break } }
         foreach ($p in @($rc.장 | Where-Object { $_.자동 })) {
             if (@($items | Where-Object { $_.region -eq $r -and [int]$_.from -eq [int]$p.from }).Count) { continue }   # 직접 넣었으면 그것을 쓴다
             if ($at -lt 0) { [void]$notes.Add("$r 지역별 페이지 '$($p.이름)' 장을 붙이지 않았습니다(입국 안내 장 $(@($rc.앞에) -join '·')장을 하나도 쓰지 않음). 필요하면 slides에 직접 넣으세요."); continue }
             $items.Insert($at, [pscustomobject]@{ region = $r; from = [int]$p.from }); $at++
             [void]$notes.Add("$r 지역별 페이지 '$($p.이름)' 장을 기본 글 그대로 붙였습니다. 이번 행사에 맞게 확인하세요.")
+        }
+    }
+    # 4의 배수 쪽(소책자, 결정 164·R79): 모자라면 뒤표지 앞에 MEMO 장을 더 넣는다. MEMO = 장제목이 MEMO인 장(템플릿에 없으면 회사 기본 템플릿에서 가져옴)
+    $need = (4 - $items.Count % 4) % 4
+    if ($need) {
+        $memoKey = $null
+        foreach ($k in @($srcId.Keys)) { $sl = $pres.Slides.FindBySlideID($srcId[$k]); foreach ($x in $sl.Shapes) { if ($x.Name -eq '장제목' -and $x.TextFrame.TextRange.Text.Trim() -eq 'MEMO') { if (-not $memoKey -or $k -notmatch '_') { $memoKey = $k } } } }
+        if (-not $memoKey -and (Test-Path $defaultTemplate)) {
+            $before = $pres.Slides.Count; [void]$pres.Slides.InsertFromFile($defaultTemplate, $before)
+            for ($k = $before + 1; $k -le $pres.Slides.Count; $k++) { $srcId["회사_$($k - $before)"] = $pres.Slides.Item($k).SlideID; foreach ($x in $pres.Slides.Item($k).Shapes) { if ($x.Name -eq '장제목' -and $x.TextFrame.TextRange.Text.Trim() -eq 'MEMO') { $memoKey = "회사_$($k - $before)" } } }
+        }
+        if (-not $memoKey) { [void]$notes.Add("쪽 수 $($items.Count)쪽이 4의 배수가 아닌데 MEMO 장을 찾지 못해 맞추지 못했습니다.") }
+        else {
+            $memoItem = if ($memoKey -match '^(.+)_(\d+)$') { [pscustomobject]@{ region = $Matches[1]; from = [int]$Matches[2] } } else { [pscustomobject]@{ from = [int]$memoKey } }
+            $lastIsBack = $items.Count -and -not $items[$items.Count - 1].region -and [int]$items[$items.Count - 1].from -eq $tplCount
+            $at = if ($lastIsBack) { $items.Count - 1 } else { $items.Count }
+            for ($k = 0; $k -lt $need; $k++) { $items.Insert($at, $memoItem) }
+            [void]$notes.Add("쪽 수를 4의 배수($($items.Count)쪽)로 맞추려고 MEMO ${need}쪽을 $(if ($lastIsBack) { '뒤표지 앞에' } else { '맨 뒤에(뒤표지가 마지막 장이 아니라서)' }) 넣었습니다.")
         }
     }
     $origIds = @($srcId.Values); $origCount = $origIds.Count
@@ -228,18 +258,18 @@ try {
     for ($ix = 0; $ix -lt $items.Count; $ix++) {
         $item = $items[$ix]
         $from = [int]$item.from; $reg = [string]$item.region
-        $key = if ($reg) { "${reg}_$from" } else { "$from" }
-        if (-not $srcId.ContainsKey($key)) { throw $(if ($reg) { "slides의 region=$reg from=$from 장이 지역별 페이지에 없습니다." } else { "slides의 from=$from 이 템플릿 장 수(1~$tplCount)를 벗어났습니다." }) }
+        $key = Item-Key $item
+        if (-not $srcId.ContainsKey($key)) { throw $(if ($reg -eq '추가') { "slides의 add=$from 장이 추가 페이지에 없습니다." } elseif ($reg -eq '양식') { "slides의 file 장 from=$from 이 내 양식 파일에 없습니다." } elseif ($reg) { "slides의 region=$reg from=$from 장이 지역별 페이지에 없습니다." } else { "slides의 from=$from 이 템플릿 장 수(1~$tplCount)를 벗어났습니다." }) }
         $src = $pres.Slides.FindBySlideID($srcId[$key])
         $new = $src.Duplicate().Item(1)
         $new.MoveTo($pres.Slides.Count)
         $page = $pres.Slides.Count - $origCount; $nm = $(if ($reg) { "$reg ${from}장" } else { "${from}장" }) + "→새 ${page}쪽"
-        if (-not $pageOf.ContainsKey($key)) { $pageOf[$key] = $page }; $fromOf[$page] = $(if ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다
+        if (-not $pageOf.ContainsKey($key)) { $pageOf[$key] = $page }; $fromOf[$page] = $(if ($reg -eq '추가') { 1000 + $from } elseif ($reg -eq '양식') { 2000 + $from } elseif ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다. 추가 페이지끼리는 잇는다(추가 4→5 입국 수속→현지 미팅)
         $toc = $item.toc
         if (-not $toc -and $reg -and $regCfg[$reg]) {   # 지역 자동 장은 다음 템플릿 장의 목차 줄 앞에 넣는다(예: 국내 입국 면세 한도 앞)
             $pc = @($regCfg[$reg].장 | Where-Object { [int]$_.from -eq $from -and $_.자동 })
-            $nx = @(for ($k = $ix + 1; $k -lt $items.Count; $k++) { if (-not $items[$k].region) { $items[$k]; break } })
-            if ($pc.Count -and $nx.Count) { $toc = [pscustomobject]@{ before = "목차_$([int]$nx[0].from)"; text = [string]$pc[0].목차 } }
+            $nx = @(for ($k = $ix + 1; $k -lt $items.Count; $k++) { if (-not (Is-Region $items[$k])) { $items[$k]; break } })
+            if ($pc.Count -and $nx.Count) { $toc = [pscustomobject]@{ before = "목차_$(Item-Key $nx[0])"; text = [string]$pc[0].목차 } }
         }
         if ($toc) { [void]$tocAdds.Add(@{ key = $key; after = [string]$toc.after; before = [string]$toc.before; text = [string]$toc.text }) }
         $origTxt = @{}; foreach ($x in $new.Shapes) { $origTxt[$x.Name] = Shape-Text $x }
@@ -283,7 +313,10 @@ try {
                 # 회사 로고는 공개 묶음에 없고 처음 설치 때 C:\HABI\로고\ 에만 있다(결정 105). 이름만 쓰면(예: "로고_하나투어.png") 거기서 찾는다
                 if ($val -notmatch '[\\/]') { $val = Join-Path $(if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }) "로고\$val" }
                 if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 C:\HABI\로고\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
+                if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { $g = Join-Path $habi "그림\$val"; if (Test-Path -LiteralPath $g) { $val = $g } }   # 사내 그림(예: 미팅포인트\인천T2_….jpg, 결정 164)은 C:\HABI\그림\ 에서
+                if (-not (Test-Path -LiteralPath $val)) { throw "${nm}: 사진 파일이 없습니다($($p.Name) = $val)" }
                 $file = (Resolve-Path -LiteralPath $val).Path
+                $fit = $p.Name -match '터미널지도|미팅포인트'   # 미팅포인트 그림은 표시·글이 가장자리에 있어 자르지 않고 칸 안에 맞춘다
                 $L = $ph.Left; $T = $ph.Top; $W = $ph.Width; $Hh = $ph.Height
                 $im = [Drawing.Image]::FromFile($file); $iw = $im.Width; $ih = $im.Height; $im.Dispose()
                 if ($p.Name -match '로고') {   # 로고는 자르지 않고 비율을 지켜 칸 안에 가운데 맞춤. 사진 칸에 빨려 들어가지 않게 도형 채우기로 넣는다
@@ -304,7 +337,8 @@ try {
                     $z = $ph.ZOrderPosition; $ph.Delete(); $pic.Name = $p.Name
                     while ($pic.ZOrderPosition -gt $z) { $pic.ZOrder(3) }   # 3 = 한 칸 뒤로
                 }
-                $sc = [Math]::Max($W / $iw, $Hh / $ih)   # 칸을 꽉 채우는 배율, 넘치는 쪽은 가운데 기준으로 잘림
+                $sc = if ($fit) { [Math]::Min($W / $iw, $Hh / $ih) } else { [Math]::Max($W / $iw, $Hh / $ih) }   # 칸을 꽉 채우는 배율, 넘치는 쪽은 가운데 기준으로 잘림(fit이면 다 보이게)
+                if ($fit) { $L = $L + ($W - $iw * $sc) / 2; $T = $T + ($Hh - $ih * $sc) / 2; $W = $iw * $sc; $Hh = $ih * $sc }
                 $c = $pic.PictureFormat.Crop
                 $c.ShapeLeft = [single]$L; $c.ShapeTop = [single]$T; $c.ShapeWidth = [single]$W; $c.ShapeHeight = [single]$Hh
                 $c.PictureWidth = [single]($iw * $sc); $c.PictureHeight = [single]($ih * $sc); $c.PictureOffsetX = 0; $c.PictureOffsetY = 0
@@ -372,9 +406,19 @@ try {
                 if ($t -match '(\d+)$') { $tr.Characters($t.Length - $Matches[1].Length + 1, $Matches[1].Length).Text = [string]$pageOf[$n] }
             } else { $dy = Get-Pitch $s $x; Move-Below $s $x (-$dy); $x.Delete() }
         }
+    }
+    # 줄이 하나도 안 남은 목차 묶음 머리(예: '6. 안전')는 지우고 같은 칸 아래를 당긴다
+    foreach ($s in $pres.Slides) {
+        $heads = @(@(foreach ($y in $s.Shapes) { if ($y.Name -like '목차_묶음*') { $y } }) | Sort-Object Top)
+        foreach ($h in $heads) {
+            $col = @(@(foreach ($y in $s.Shapes) { if ($y.Name -like '목차_*' -and [Math]::Abs($y.Left - $h.Left) -lt 2 -and $y.Top -gt $h.Top + 1) { $y } }) | Sort-Object Top)
+            if ($col.Count -and $col[0].Name -notlike '목차_묶음*') { continue }
+            $dy = if ($col.Count) { $col[0].Top - $h.Top } else { 0 }
+            if ($dy) { Move-Below $s $h (-$dy) }; $h.Delete()
+        }
     }    # 쪽번호 글상자는 템플릿 장 번호가 적혀 있으니, 만든 순서대로 다시 적는다
-    # 단계 번호(<접두>_<n>_번호): 지운 단계가 있어도 1, 2, 3…으로 이어 적는다. 템플릿에서 이름 번호보다 큰 번호가 적힌 장(15장 미팅_1_번호 = 7)은
-    # 바로 앞 쪽이 템플릿 바로 앞 장(14장)이면 그 쪽 마지막 번호 다음부터, 아니면 1부터 적는다. 도형 모양이 아니라 이름만 본다.
+    # 단계 번호(<접두>_<n>_번호): 지운 단계가 있어도 1, 2, 3…으로 이어 적는다. 템플릿에서 이름 번호보다 큰 번호가 적힌 장(추가 5 미팅_1_번호 = 7)은
+    # 바로 앞 쪽이 템플릿 바로 앞 장(추가 4)이면 그 쪽 마지막 번호 다음부터, 아니면 1부터 적는다. 도형 모양이 아니라 이름만 본다.
     $lastNo = @{}
     foreach ($s in $pres.Slides) {
         $nums = @(@(foreach ($x in $s.Shapes) { if ($x.Name -match '_(\d+)_번호$') { $key = [int]$Matches[1]; $t = $x.TextFrame.TextRange.Text.Trim(); if ($t -match '^\d+$') { [pscustomobject]@{ Shape = $x; Key = $key; Orig = [int]$t } } } }) | Sort-Object Key)
