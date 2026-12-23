@@ -2,7 +2,7 @@
 #  - 바탕화면 위에 뜨는 작은 투명 창: 하비 그림(상태 01~07 움직임) + 왼쪽 한 줄 글(3초 보이고 사라짐)
 #  - {상태}를 0.5초마다 읽는다(상태알림.py가 씀). 창이 꺼져 있어도 Claude 작업에는 상관없다.
 #  - 끌어서 옮기면 자리를 기억({창위치}). 두 번 누르면 마지막 하비 대화로(클로드 앱).
-#  - 오른쪽 클릭 → 하비와 대화하기 / 행사별 대화 이어서(최근 5개) / 새 일 시작 / 지금 업데이트 / 하비 점검 / 처음 자리로 / 하비 창 닫기.
+#  - 오른쪽 클릭 → 하비와 대화하기 / 행사별 대화 이어서(최근 5개) / 새 일 시작 / 하비에게 제안하기(결정 185) / 지금 업데이트 / 하비 점검 / 처음 자리로 / 하비 창 닫기.
 #  - 켤 때 그 자리에 다른 캐릭터 창(항상 위 + 투명/도구 창, 또는 피할창.txt에 적은 창)이 있으면 옆으로 비킨다(결정 115).
 #  - 윈도우 기본 PowerShell 5.1 + WPF만 쓴다(설치할 것 없음). 오류는 {로그}\하비창.log
 # 시험용: -Snap <png> -SnapDpi 144  → 1.5초 뒤 창 내용을 그 DPI로 그려 PNG로 저장(배율 150% 선명도 확인)
@@ -452,6 +452,7 @@ try {
         close = 'M4,4 L12,12 M12,4 L4,12'
         update = 'M13,8 A5,5 0 1 1 11.5,4.5 M11.8,1.8 V4.8 H8.8'
         check = 'M7,2.5 A4.5,4.5 0 1 1 6.99,2.5 Z M10.3,10.3 L14,14'
+        idea  = 'M8,1.8 A4.4,4.4 0 0 1 10.6,9.8 V11.2 H5.4 V9.8 A4.4,4.4 0 0 1 8,1.8 Z M6,13.4 H10 M7,15 H9'   # 전구(제안하기)
     }
     $progDir = Split-Path $PSScriptRoot -Parent   # {프로그램}
     function Start-Tool($file, $extra = '') {   # 하비 지금 업데이트 / 하비 점검 (결정 161: 바탕화면 대신 이 메뉴와 시작 메뉴에)
@@ -526,6 +527,7 @@ try {
             }
         }
         Add-Row 'new' '#13806A' (New-Text '새 일 시작' 13 'Medium' '#2B2540') { Open-Talk 'new' } | Out-Null
+        Add-Row 'idea' '#6B3FD4' (New-Text '하비에게 제안하기' 13 'Medium' '#2B2540') { Open-Talk 'suggest' } | Out-Null   # 결정 185: 인터뷰 → 노션 '기능 제안하기'
         $line = New-Object Windows.Controls.Border; $line.Height = 1; $line.Margin = '6,0,6,0'; $line.Background = Brush '#ECE6F8'; Add-Plain $line 13
         Add-Row 'update' $GREY (New-Text '지금 업데이트' 13 'Medium' '#2B2540') { Start-Tool 'update.ps1' '-Show' } | Out-Null
         Add-Row 'check' $GREY (New-Text '하비 점검' 13 'Medium' '#2B2540') { Start-Tool '점검모으기.ps1' } | Out-Null

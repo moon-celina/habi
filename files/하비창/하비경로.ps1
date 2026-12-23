@@ -35,17 +35,37 @@ function Get-HabiRel($t = (Get-HabiTable)) {
         foreach ($p in $f.Value.회사자료.PSObject.Properties) { $move["$id.$($p.Name)"] = Join-HabiPath $box["$id.회사"] $p.Value }
         foreach ($p in $f.Value.내설정.PSObject.Properties) { $move["$id.$($p.Name)"] = Join-HabiPath $box["$id.내설정"] $p.Value }
     }
+    foreach ($p in $t.기능결과틀.PSObject.Properties) { $move["결과.$($p.Name)"] = $p.Value }   # 결과 폴더 안 이름(경로 아님, 결정 183)
     @{ 옮길것 = $move; 담는폴더 = $box }
 }
 
 function Get-HabiPaths([string]$Root) {
     $r = Find-HabiRoot $Root; $rel = Get-HabiRel; $P = [ordered]@{ '뿌리' = $r }
-    foreach ($m in $rel.담는폴더, $rel.옮길것) { foreach ($k in $m.Keys) { $P[$k] = if ($k -like '이름.*') { $m[$k] } else { Join-HabiPath $r $m[$k] } } }
+    foreach ($m in $rel.담는폴더, $rel.옮길것) { foreach ($k in $m.Keys) { $P[$k] = if ($k -like '이름.*' -or $k -like '결과.*') { $m[$k] } else { Join-HabiPath $r $m[$k] } } }
     $P
 }
 
 # 행사 폴더 안 기능 폴더: Get-HabiEventDir $P '<행사 폴더 이름>' '안내문'
 function Get-HabiEventDir($P, [string]$EventName, [string]$Feature) { $e = Join-HabiPath $P['행사별작업'] $EventName; if ($Feature) { Join-HabiPath $e $P["이름.$Feature"] } else { $e } }
+
+# 행사 결과 폴더 안 틀(대표 결정 183·184): 맨 위엔 최신 판 하나, 옛 판은 {결과.이전판}, 하비가 만든 나머지는 {결과.작업} 아래
+function Get-HabiResultDirs([string]$F) { $r = [ordered]@{ '결과' = $F }; foreach ($p in (Get-HabiTable).기능결과틀.PSObject.Properties) { $r[$p.Name] = Join-HabiPath $F $p.Value }; $r }
+# 틀 안 파일·폴더(이전 판·하비 작업 파일 아래)에서 결과 폴더를 찾는다. 틀 밖이면 $null
+function Find-HabiResultRoot([string]$Path) {
+    $T = (Get-HabiTable).기능결과틀; $tops = @($T.이전판, $T.작업); $x = $Path
+    for ($i = 0; $x -and $i -lt 4; $i++) { if ((Split-Path $x -Leaf) -in $tops) { return (Split-Path $x -Parent) }; $x = Split-Path $x -Parent }
+    $null
+}
+function Get-HabiPptVersion([string]$Name) { if ($Name -match '_v(\d+)\.pptx$') { [int]$Matches[1] } else { -1 } }
+# 맨 위의 판 파일(_v<n>.pptx)을 {결과.이전판}으로 옮긴다. $Keep은 남김. 열려 있거나 같은 이름이 이미 있어 못 옮긴 이름을 돌려준다(다음에 다시)
+function Move-HabiOldPpt([string]$F, [string]$Keep) {
+    $to = (Get-HabiResultDirs $F)['이전판']
+    foreach ($x in @(Get-ChildItem -LiteralPath $F -File -Filter '*.pptx' | Where-Object { $_.Name -ne $Keep -and $_.Name -notlike '~$*' -and (Get-HabiPptVersion $_.Name) -ge 0 })) {
+        New-Item -ItemType Directory -Force $to | Out-Null; $d = Join-Path $to $x.Name
+        if (Test-Path -LiteralPath $d) { $x.Name; continue }
+        try { Move-Item -LiteralPath $x.FullName $d -ErrorAction Stop } catch { $x.Name }
+    }
+}
 
 # 지침(md)의 {열쇠}를 실제 경로로(사용법.md 복사 때). 모르는 열쇠는 그대로 둔다
 function Expand-HabiText([string]$Text, $P) { [regex]::Replace($Text, '\{([^{}\r\n]+)\}', { param($m) $k = $m.Groups[1].Value; if ($P.Contains($k)) { $P[$k] } else { $m.Value } }) }

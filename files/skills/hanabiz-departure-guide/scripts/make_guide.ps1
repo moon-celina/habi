@@ -2,8 +2,10 @@
 #   만들기:   make_guide.ps1 -Spec "<내용.json>"
 #   템플릿 지도: make_guide.ps1 -Map            (템플릿을 바꿔 끼운 뒤 한 번. 지역별 페이지 지도도 같이 만든다)
 #   PNG만:    make_guide.ps1 -Png "<만든.pptx>"
+#   판 되돌리기: make_guide.ps1 -Restore "<결과 폴더>" -Version 2   ({결과.이전판}의 v2를 맨 위로, 지금 맨 위 판은 {결과.이전판}으로)
 # 내용.json 모양은 SKILL.md "4단계" 참고.
-param([string]$Spec, [switch]$Map, [string]$Png, [string]$Template)
+# 결과 폴더 틀(결정 183·184): 맨 위엔 최신 판 pptx 하나, 옛 판은 {결과.이전판}, 내용·미리보기(PNG)·사진·기록은 {결과.작업} 아래(경로표.json '기능결과틀')
+param([string]$Spec, [switch]$Map, [string]$Png, [string]$Template, [string]$Restore, [int]$Version)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -17,27 +19,44 @@ $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-
 . $hp; $HB = Get-HabiPaths
 $mapOnlyTemplate = $Map -and $Template   # -Map -Template <파일>: 그 파일 지도만 옆에 만든다
 if (-not $Template) { $Template = $defaultTemplate }
-# 기록은 결과 pptx 옆 기록\ 폴더에 남긴다(스킬 폴더에는 아무것도 만들지 않는다). 결과 폴더를 모를 때(-Map, 내용 파일 오류)는 {기록}
+# 기록은 결과 폴더의 {결과.기록}에 남긴다(스킬 폴더에는 아무것도 만들지 않는다). 결과 폴더를 모를 때(-Map, 내용 파일 오류)는 {기록}
 $logDir = $HB['기록']
-$specErr = $null
-if ($Png) { if (Test-Path $Png) { $Png = (Resolve-Path $Png).Path; $logDir = Join-Path (Split-Path $Png -Parent) '기록' } }   # 전체 경로로 바꿔야 PNG 폴더가 pptx 옆에 생긴다
+$specErr = $null; $resRoot = $null
+# 결과 폴더: 틀 안({결과.이전판}·{결과.작업} 아래)이면 그 위, 아니면 그 폴더(판 19까지 한 폴더에 모아 둔 것)
+function Get-ResultRoot($dir) { $r = Find-HabiResultRoot $dir; if ($r) { $r } else { $dir } }
+function Get-PreviewDir($ppt) { $v = Get-HabiPptVersion (Split-Path $ppt -Leaf); Join-Path (Get-HabiResultDirs (Get-ResultRoot (Split-Path $ppt -Parent)))['미리보기'] $(if ($v -ge 0) { "v$v" } else { [IO.Path]::GetFileNameWithoutExtension($ppt) }) }
+if ($Png) { if (Test-Path $Png) { $Png = (Resolve-Path $Png).Path; $logDir = (Get-HabiResultDirs (Get-ResultRoot (Split-Path $Png -Parent)))['기록'] } }   # 전체 경로로 바꿔야 PNG 폴더가 결과 폴더 안에 생긴다
+elseif ($Restore) { if (Test-Path -LiteralPath $Restore) { $rp = (Resolve-Path -LiteralPath $Restore).Path; if (Test-Path -LiteralPath $rp -PathType Leaf) { $rp = Split-Path $rp -Parent }; $resRoot = Get-ResultRoot $rp; $logDir = (Get-HabiResultDirs $resRoot)['기록'] } }
 elseif ($Spec) {
     try {
         $specRaw = Get-Content $Spec -Raw -Encoding UTF8; $cfg = $specRaw | ConvertFrom-Json
         if ($cfg.template) { $Template = $cfg.template }
         $specDir = Split-Path (Resolve-Path $Spec).Path -Parent
         $outPath = [Environment]::ExpandEnvironmentVariables($cfg.output)
-        if (-not [IO.Path]::IsPathRooted($outPath)) { $outPath = Join-Path $specDir $outPath }
-        $outPath = [IO.Path]::GetFullPath($outPath)
+        if (-not [IO.Path]::IsPathRooted($outPath)) { $outPath = Join-Path (Get-ResultRoot $specDir) $outPath }   # 파일 이름만 쓰면 결과 폴더 맨 위에(내용.json은 {결과.내용}에 있어도)
+        $outPath = [IO.Path]::GetFullPath($outPath); $resRoot = Split-Path $outPath -Parent
         # 원본 지키기(결정 127): 사용자가 준 파일을 둔 원본\ 폴더 안에는 결과도 기록도 만들지 않는다
         if ($outPath -match ('\\' + [regex]::Escape($HB['이름.원본']) + '(\\|$)')) { $specErr = "원본 폴더에는 만들지 않습니다. output을 $($HB['이름.안내문'])\ 아래로 바꿔 주세요: $outPath" }
-        else { $logDir = Join-Path (Split-Path $outPath -Parent) '기록' }
+        else { $logDir = (Get-HabiResultDirs $resRoot)['기록'] }
     } catch { $specErr = "내용 파일을 읽지 못했습니다: $Spec ($($_.Exception.Message))" }
 }
 New-Item -ItemType Directory -Force $logDir | Out-Null
 $logFile = Join-Path $logDir ("make_guide_{0}.log" -f (Get-Date -Format 'yyMMdd'))
 function Log($m) { $line = "$(Get-Date -Format 'HH:mm:ss') $m"; Write-Host $m; Add-Content $logFile $line -Encoding UTF8 }
 if ($Png -and -not (Test-Path $Png)) { Log "오류: PNG로 만들 파일이 없습니다: $Png"; exit 1 }
+# 판 되돌리기(결정 183): "v2로 되돌려줘" → {결과.이전판}의 v2를 맨 위로, 지금 맨 위 판은 {결과.이전판}으로. 아무것도 지우지 않는다
+if ($Restore) {
+    if (-not $resRoot) { Log "오류: 결과 폴더가 없습니다: $Restore"; exit 1 }
+    if ($Version -lt 1) { Log '오류: 되돌릴 판 번호를 -Version 2 처럼 적어 주세요.'; exit 1 }
+    $R = Get-HabiResultDirs $resRoot
+    if (@(Get-ChildItem -LiteralPath $resRoot -File -Filter '*.pptx' | Where-Object { (Get-HabiPptVersion $_.Name) -eq $Version }).Count) { Log "이미 맨 위가 v$Version 입니다: $resRoot"; exit 0 }
+    $pick = @(Get-ChildItem -LiteralPath $R['이전판'] -File -Filter '*.pptx' -ErrorAction SilentlyContinue | Where-Object { (Get-HabiPptVersion $_.Name) -eq $Version } | Sort-Object LastWriteTime) | Select-Object -Last 1
+    if (-not $pick) { Log "오류: $($R['이전판'])\ 에 v$Version 파일이 없습니다."; exit 1 }
+    $left = @(Move-HabiOldPpt $resRoot $pick.Name)
+    if ($left.Count) { Log "오류: 맨 위 판을 $($R['이전판'])\ 으로 옮기지 못했습니다. PowerPoint에서 열려 있으면 닫고 다시 해 주세요: $($left -join ', ')"; exit 1 }
+    try { Move-Item -LiteralPath $pick.FullName (Join-Path $resRoot $pick.Name) -ErrorAction Stop } catch { Log "오류: v$Version 을 맨 위로 옮기지 못했습니다(열려 있음?): $($_.Exception.Message)"; exit 1 }
+    Log "되돌림: 맨 위 = $(Join-Path $resRoot $pick.Name) (다른 판은 $($R['이전판'])\)"; exit 0
+}
 if ($specErr) { Log "오류: $specErr"; exit 1 }
 # 글 넣기: **굵게** 표시가 있으면 표시를 빼고 그 부분만 굵게(나머지는 보통 굵기). 표시가 없으면 글만 바꾸고 템플릿 굵기 그대로
 # -Purple: 굵은 곳을 보라 #7030A0으로도(글 상자 강조, 결정 62·R49). 표(일정표 관광지 이름 R64)는 굵게만
@@ -183,14 +202,15 @@ try {
 
     if ($Png) {
         $pres = $app.Presentations.Open((Resolve-Path $Png).Path, $true, $false, $false)
-        Export-Png $pres (Join-Path (Split-Path $Png -Parent) ('PNG_' + [IO.Path]::GetFileNameWithoutExtension($Png)))
+        Export-Png $pres (Get-PreviewDir $Png)
         $pres.Close(); exit 0
     }
 
     if (-not $Spec) { Log '사용법: make_guide.ps1 -Spec <내용.json>  |  -Map  |  -Png <pptx>'; exit 1 }
     # 내용.json은 맨 위에서 읽었다($cfg, $specDir, $outPath)
     Set-Location $specDir   # 사진 경로는 내용.json이 있는 폴더 기준으로도 쓸 수 있다
-    if (Test-Path $outPath) { Log "오류: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다. 버전 번호(_v2 등)를 올려 주세요: $outPath"; exit 1 }
+    $old = Join-Path (Get-HabiResultDirs $resRoot)['이전판'] (Split-Path $outPath -Leaf)
+    foreach ($x in $outPath, $old) { if (Test-Path -LiteralPath $x) { Log "오류: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다. 버전 번호(_v2 등)를 맨 위·$((Get-HabiTable).기능결과틀.이전판) 통틀어 가장 큰 번호 + 1로 올려 주세요: $x"; exit 1 } }
     New-Item -ItemType Directory -Force (Split-Path $outPath -Parent) | Out-Null
 
     # 공개 템플릿의 '그림 자리'(남이 만든 공항 지도·물품 사진, 결정 151)를 {안내문.그림} 그림으로 채운 임시 사본을 연다
@@ -316,6 +336,7 @@ try {
                 # 회사 로고는 공개 묶음에 없고 처음 설치 때 {로고}\ 에만 있다(결정 105). 이름만 쓰면(예: "로고_하나투어.png") 거기서 찾는다
                 if ($val -notmatch '[\\/]') { $val = Join-Path $HB['로고'] $val }
                 if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 $($HB['로고'])\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
+                if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { foreach ($b in $resRoot, (Get-HabiResultDirs $resRoot)['작업']) { $g = Join-Path $b $val; if (Test-Path -LiteralPath $g) { $val = $g; break } } }   # 결과 폴더 기준(..\원본\…, 9. 하비 작업 파일\사진\…)·판 19까지 쓴 '사진\…'(결정 183)
                 if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { $g = Join-Path $HB['안내문.그림'] $val; if (Test-Path -LiteralPath $g) { $val = $g } }   # 사내 그림(예: 미팅포인트\인천T2_….jpg, 결정 164)은 {안내문.그림}에서
                 if (-not (Test-Path -LiteralPath $val)) { throw "${nm}: 사진 파일이 없습니다($($p.Name) = $val)" }
                 $file = (Resolve-Path -LiteralPath $val).Path
@@ -460,10 +481,12 @@ try {
 
     $pres.SaveAs($outPath, 24)   # 24 = pptx
     Log "저장: $outPath ($($pres.Slides.Count)쪽)"
+    $left = @(Move-HabiOldPpt $resRoot (Split-Path $outPath -Leaf))   # 맨 위엔 새 판 하나만, 앞 판은 {결과.이전판}으로(결정 183)
+    if ($left.Count) { [void]$notes.Add("앞 판이 열려 있어 $((Get-HabiTable).기능결과틀.이전판)\ 으로 못 옮겼습니다(PowerPoint를 닫으면 다음에 옮김): $($left -join ', ')") }
     $issues = Check-Deck $pres
     foreach ($n in $leftIssues) { [void]$issues.Add($n) }
     foreach ($n in $notes) { [void]$issues.Add("알림 - $n") }
-    $pngDir = Join-Path (Split-Path $outPath -Parent) ('PNG_' + [IO.Path]::GetFileNameWithoutExtension($outPath))
+    $pngDir = Get-PreviewDir $outPath
     Export-Png $pres $pngDir
     $pres.Close()
     $rep = Join-Path $pngDir '점검결과.txt'
