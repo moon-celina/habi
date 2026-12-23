@@ -203,7 +203,7 @@ function Move-Layout {
         if ($script:movedFrom) {
             try { Sync-Links; $did += '클로드 연결' } catch { $did += "[확인] 클로드 연결 실패: $($_.Exception.Message)" }
             if ($man.hooks -and $man.python -and (Test-Path -LiteralPath $man.python) -and (Test-Path -LiteralPath (Join-Path $prog '하비창\훅설정.py'))) {
-                $o = & $man.python (Join-Path $prog '하비창\훅설정.py') install --settings $man.hooks --python $man.python --script (Join-Path $prog '상태알림.py') --plugins (Join-Path $prog 'plugins') --user-settings (Join-Path $env:USERPROFILE '.claude\settings.json') 2>&1
+                $o = & $man.python (Join-Path $prog '하비창\훅설정.py') install --settings $man.hooks --python $man.python --script (Join-Path $prog '상태알림.py') 2>&1
                 $did += $(if ($LASTEXITCODE -eq 0) { '상태 훅' } else { "[확인] 상태 훅 못 고침: $o" })
             }
             if ($man.task -and ($t = Get-ScheduledTask -TaskName $man.task -ErrorAction SilentlyContinue)) {   # 예약 작업이 새 자리의 update.ps1을 부르게
@@ -262,19 +262,40 @@ if ($SyncTemplate) { $m = Sync-Template; if ($m) { Write-Output $m.Trim(' ·') }
 function Fix-Shortcuts { $bg = Join-Path $prog '하비창\바로가기.ps1'; if (-not (Test-Path $bg)) { return '' }; try { (@(& $bg -HabiRoot $work -ClaudeDir $cl) -join ' · ') } catch { "바로가기 실패: $($_.Exception.Message)" } }
 function Shortcut-Due { $mp = Join-Path $cl 'hanabiz_install.json'; if (-not (Test-Path $mp)) { return $false }; $v = (Get-Content $mp -Raw -Encoding UTF8 | ConvertFrom-Json).shortcutVersion; "$v" -ne (Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim() }
 
+# 루루(model-router) 빼기(대표 결정 181, 159의 루루 부분 취소). 하비가 넣은 것만: 하비 설정의 habi-mods 마켓·model-router@habi-mods 줄,
+#  프로그램\plugins 폴더, 클로드 마켓 목록의 habi-mods(이 하비 폴더를 가리킬 때만). 사용자가 따로 넣은 마켓·플러그인(예: my-mods)은 그대로. 할 것이 없으면 아무것도 안 함
+function Remove-Ruru {
+    $did = @(); $man = Get-Man
+    $st = if ($man -and $man.hooks) { $man.hooks } else { Join-Path $cl 'settings.json' }
+    $py = if ($man -and $man.python -and (Test-Path -LiteralPath $man.python)) { $man.python }
+    if ((Test-Path -LiteralPath $st) -and (Select-String -LiteralPath $st -Pattern 'habi-mods' -SimpleMatch -Quiet)) {
+        if ($py) { $o = & $py (Join-Path $prog '하비창\훅설정.py') strip-plugins --settings $st 2>&1; $did += $(if ($LASTEXITCODE -eq 0) { '하비 설정' } else { "[확인] 하비 설정에서 루루를 못 뺌: $o" }) }
+        else { $did += '[확인] 파이썬이 없어 하비 설정의 루루 줄을 못 뺌' }
+    }
+    foreach ($d in @((Join-Path $prog 'plugins'), (Join-Path $prev 'plugins')) | Where-Object { Test-Path -LiteralPath $_ }) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; $did += $(if (Test-Path -LiteralPath $d) { "[확인] $d 를 못 지움(쓰는 중, 다음에 다시)" } else { 'plugins 폴더' }) }
+    $km = Join-Path $env:USERPROFILE '.claude\plugins\known_marketplaces.json'
+    $ours = { if (-not (Test-Path -LiteralPath $km)) { return $false }; try { $e = (Get-Content -LiteralPath $km -Raw -Encoding UTF8 | ConvertFrom-Json).'habi-mods' } catch { return $false }; $p = "$($e.installLocation)$(if (-not $e.installLocation) { $e.source.path })"; [bool]($e -and $p -and $p.StartsWith($work, [StringComparison]::OrdinalIgnoreCase)) }
+    if (& $ours) {
+        $claude = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source) + @(Join-Path $env:USERPROFILE '.local\bin\claude.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if ($claude) { $o = & $claude plugin marketplace remove habi-mods 2>&1 | Out-String }
+        $did += $(if (-not (& $ours)) { '클로드 마켓 목록의 habi-mods' } else { "[확인] 클로드 마켓 목록에 habi-mods가 남음. 클로드 창에서 '/plugin marketplace remove habi-mods'를 해 주세요$(if ($o) { ': ' + $o.Trim() })" })
+    }
+    if ($did.Count) { "루루 뺌(결정 181): $($did -join ' · ')" }
+}
+
 # 여러 개가 한꺼번에 돌지 않게(로그인 + 매일 + 바로가기)
 $mutex = New-Object Threading.Mutex($false, 'Local\HabiUpdate')
 try { $got = $mutex.WaitOne($(if ($Migrate) { 600000 } else { 0 })) } catch [Threading.AbandonedMutexException] { $got = $true }   # -Migrate: 새 판을 받은 옛 업데이트가 끝나길 10분까지 기다림
 if (-not $got) { exit 0 }
 if ($Migrate) {
     $code = 0
-    try { $m = Move-Layout; if ($m) { Write-Rec $m } } catch { $code = 1; Write-Rec "폴더 정리 실패: $($_.Exception.Message) (다음 업데이트 때 다시)" } finally { $mutex.ReleaseMutex() }
+    try { $m = Move-Layout; if ($m) { Write-Rec $m }; $r = Remove-Ruru; if ($r) { Write-Rec $r } } catch { $code = 1; Write-Rec "폴더 정리 실패: $($_.Exception.Message) (다음 업데이트 때 다시)" } finally { $mutex.ReleaseMutex() }
     exit $code
 }
 $tmp = $HB['업데이트임시']; $new = $HB['새판폴더']
 $script:last = ''; $code = 0; $win = @()
 try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로 끝냄
-    $lm = Move-Layout; if ($lm) { Write-Rec $lm }   # 폴더 자리 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
+    $lm = Move-Layout; if ($lm) { Write-Rec $lm }; $rr = Remove-Ruru; if ($rr) { Write-Rec $rr }   # 폴더 자리·루루 빼기 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
     if (-not (Test-Path $prog)) { throw '하비가 설치되어 있지 않습니다(프로그램 폴더 없음).' }
     foreach ($d in $work, $prog, (Join-Path $cl 'agents'), (Join-Path $cl 'skills')) { $ln = Get-LinkedAncestor $d; if ($ln) { throw "$d 가 링크 폴더($ln) 안에 있어 업데이트하지 않습니다(다른 곳 파일 보호). 망치에게 알려 주세요." } }
     if (Shortcut-Due) { Write-Rec "바로가기 맞춤(판 $((Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim())): $(Fix-Shortcuts)" }
@@ -334,7 +355,7 @@ try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로
     # 2) 새 프로그램 폴더를 옆에 다 만든다(설치기가 프로그램에 두는 것과 같게)
     if (Test-Path $new) { Remove-Item $new -Recurse -Force }
     New-Item -ItemType Directory -Force $new | Out-Null
-    foreach ($d in 'agents', 'skills', '하비창', 'plugins') {
+    foreach ($d in 'agents', 'skills', '하비창') {
         if (-not (Test-Path (Join-Path $src $d))) { continue }
         robocopy (Join-Path $src $d) (Join-Path $new $d) /E /XD logs /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "$d 복사 실패(robocopy $LASTEXITCODE)" }

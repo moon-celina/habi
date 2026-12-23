@@ -18,9 +18,11 @@ $man = Get-Content $manPath -Raw -Encoding UTF8 | ConvertFrom-Json
 # 폴더 자리가 표와 다르면(판 17 이하 업데이트가 이 판을 옛 자리에 받음, 결정 174) 그 업데이트가 끝난 뒤 폴더를 맞추도록 따로 띄운다(update.ps1 -Migrate가 기다림)
 $layoutNow = ([pscustomobject](Get-HabiRel).옮길것 | ConvertTo-Json -Compress)
 $layoutWas = if ($man.PSObject.Properties['경로'] -and $man.경로) { $man.경로 | ConvertTo-Json -Compress } else { '' }
-if ($layoutNow -ne $layoutWas -and -not $env:HABI_MIGRATING -and (Test-Path -LiteralPath (Join-Path $prog 'update.ps1'))) {   # 폴더 정리 중에 부른 것이면 띄우지 않음
+# 판 18까지 넣던 루루(habi-mods)가 남아 있어도 같이 띄운다(결정 181, update.ps1 Remove-Ruru)
+$ruru = (Test-Path -LiteralPath (Join-Path $prog 'plugins')) -or (Select-String -LiteralPath (Join-Path $cl 'settings.json'), (Join-Path $env:USERPROFILE '.claude\plugins\known_marketplaces.json') -Pattern 'habi-mods' -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
+if (($layoutNow -ne $layoutWas -or $ruru) -and -not $env:HABI_MIGRATING -and (Test-Path -LiteralPath (Join-Path $prog 'update.ps1'))) {   # 폴더 정리 중에 부른 것이면 띄우지 않음
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $prog 'update.ps1')`" -Migrate -HabiRoot `"$work`" -ClaudeDir `"$cl`""
-    '폴더 정리를 이어서 함(업데이트가 끝난 뒤)'
+    $(if ($layoutNow -ne $layoutWas) { '폴더 정리' } else { '루루 빼기' }) + '를 이어서 함(업데이트가 끝난 뒤)'
 }
 function Set-Key($k, $v) { if ($man.PSObject.Properties[$k]) { $man.$k = $v } else { $man | Add-Member -NotePropertyName $k -NotePropertyValue $v } }
 
