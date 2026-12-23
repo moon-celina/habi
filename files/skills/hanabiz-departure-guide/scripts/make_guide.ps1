@@ -4,6 +4,8 @@
 #   PNG만:    make_guide.ps1 -Png "<만든.pptx>"
 #   판 되돌리기: make_guide.ps1 -Restore "<결과 폴더>" -Version 2   ({결과.이전판}의 v2를 맨 위로, 지금 맨 위 판은 {결과.이전판}으로)
 # 내용.json 모양은 SKILL.md "4단계" 참고.
+# 다른 디자인 양식(결정 197): scripts\양식준비.ps1로 만든 사본(도형 이름 양식_<장>_<n>_<종류>)을 template으로 쓰면 '양식 길'. 장은 from, 양식에 없는 장은 {"layout": …},
+#   바꾸지 않은 양식 글·사진·연락처는 점검에서 잡는다(keep에 적은 것만 그대로 둠). MEMO는 그 양식의 레이아웃으로 만든다.
 # 결과 폴더 틀(결정 183·184): 맨 위엔 최신 판 pptx 하나, 옛 판은 {결과.이전판}, 내용·미리보기(PNG)·사진·기록은 {결과.작업} 아래(경로표.json '기능결과틀')
 param([string]$Spec, [switch]$Map, [string]$Png, [string]$Template, [string]$Restore, [int]$Version)
 
@@ -107,12 +109,14 @@ function Shape-Text($sh) {
 
 function Export-Png($pres, $dir) {
     New-Item -ItemType Directory -Force $dir | Out-Null
-    $files = foreach ($s in $pres.Slides) { $f = Join-Path $dir ('{0:D2}.png' -f $s.SlideIndex); $s.Export($f, 'PNG', 1240, 1754); $f }
+    $ratio = $pres.PageSetup.SlideHeight / $pres.PageSetup.SlideWidth   # 회사 템플릿(A5 세로)은 1240x1754 그대로, 다른 양식(결정 197)은 그 쪽 비율로
+    $ew = 1240; $eh = 1754; if ([Math]::Abs($ratio - 1754 / 1240) -gt 0.03) { if ($ratio -lt 1) { $ew = 1754 }; $eh = [int]($ew * $ratio) }
+    $files = foreach ($s in $pres.Slides) { $f = Join-Path $dir ('{0:D2}.png' -f $s.SlideIndex); $s.Export($f, 'PNG', $ew, $eh); $f }
     # 모아보기: 15쪽씩 한 장(모아보기_01-15.png, 16-30 …). 끝에 8쪽 미만이 남으면 앞 장에 붙인다(52쪽 → 01-15, 16-30, 31-52)
     Add-Type -AssemblyName System.Drawing
     $files = @($files); $n = $files.Count; $starts = @(for ($a = 0; $a -lt $n; $a += 15) { $a })
     if ($starts.Count -gt 1 -and $n - $starts[-1] -lt 8) { $starts = $starts[0..($starts.Count - 2)] }
-    $font = New-Object Drawing.Font 'Malgun Gothic', 12; $cols = 5; $tw = 300; $th = 424; $sheets = @()
+    $font = New-Object Drawing.Font 'Malgun Gothic', 12; $cols = 5; $tw = 300; $th = [int](300 * $eh / $ew); $sheets = @()
     for ($k = 0; $k -lt $starts.Count; $k++) {
         $a = $starts[$k]; $b = if ($k + 1 -lt $starts.Count) { $starts[$k + 1] - 1 } else { $n - 1 }
         $rowsN = [Math]::Ceiling(($b - $a + 1) / $cols)
@@ -218,7 +222,19 @@ try {
     $fillMsg = & (Join-Path $PSScriptRoot '그림채우기.ps1') -In $Template -Out $filledTpl
     $pres = $app.Presentations.Open($filledTpl, $true, $true, $false)   # 읽기 전용 + 제목 없는 복사본: 템플릿은 바뀌지 않는다
     $notes = New-Object Collections.ArrayList   # 고친 것은 아니지만 사람이 알아야 할 것 (점검결과.txt에 같이 적음)
-    foreach ($m in @($fillMsg)) { if ($m) { [void]$notes.Add($m) } }
+    # 양식 길(결정 197): 양식준비.ps1이 이름 붙인 다른 디자인 양식. 회사 그림 채우기·회사 MEMO 장은 쓰지 않는다
+    $foreign = @(foreach ($s in $pres.Slides) { foreach ($x in $s.Shapes) { if ($x.Name -like '양식_*') { 1 } } }).Count -gt 0
+    if (-not $foreign) { foreach ($m in @($fillMsg)) { if ($m) { [void]$notes.Add($m) } } }
+    $baseOrig = @{}; if ($foreign) { foreach ($b in @($pres.SlideMaster) + @(foreach ($l in $pres.SlideMaster.CustomLayouts) { $l })) { foreach ($x in $b.Shapes) { if ($x.Name -like '양식바탕_*') { $baseOrig[$x.Name] = Shape-Text $x } } } }
+    $contact = '0\d{1,2}[-. )]\d{3,4}[-. ]\d{4}|\+\d{1,3}[- ]?\d[\d -]{6,}\d|[\w.+-]+@[\w-]+\.[\w.]+'   # 전화·이메일: 양식에 남은 다른 행사 연락처 찾기
+    function Find-Layout($want) {   # 레이아웃 이름·번호. 비면 제목만 있는 레이아웃(MEMO용)
+        $all = @(foreach ($d in $pres.Designs) { foreach ($l in $d.SlideMaster.CustomLayouts) { $l } })
+        if ($want -and "$want" -match '^\d+$') { return $pres.SlideMaster.CustomLayouts.Item([int]$want) }
+        if ($want) { foreach ($l in $all) { if ($l.Name -eq $want) { return $l } }; throw "양식에 레이아웃 '$want'이(가) 없습니다. 양식 지도의 레이아웃 목록에서 고르세요: $(@($all | ForEach-Object { $_.Name }) -join ', ')" }
+        $ttl = @($all | Where-Object { $l = $_; $k = @(foreach ($x in $l.Shapes) { if ($x.Type -eq 14) { $x.PlaceholderFormat.Type } }); ($k -contains 1 -or $k -contains 3) })
+        $only = @($ttl | Where-Object { $l = $_; -not @(foreach ($x in $l.Shapes) { if ($x.Type -eq 14 -and $x.PlaceholderFormat.Type -in 2, 7, 18) { 1 } }).Count })
+        if ($only.Count) { return $only[0] }; if ($ttl.Count) { return $ttl[0] }; return $all[0]
+    }
     $leftIssues = New-Object Collections.ArrayList   # 템플릿 예시(가짜 행사) 글이 남은 곳
     $srcId = @{}   # 장 열쇠("5" = 템플릿 5장, "일본_1" = 일본 지역별 페이지 1장) → 원본 장 SlideID
     $i = 0; foreach ($s in $pres.Slides) { $i++; $srcId["$i"] = $s.SlideID }
@@ -260,14 +276,15 @@ try {
     $need = (4 - $items.Count % 4) % 4
     if ($need) {
         $memoKey = $null
-        foreach ($k in @($srcId.Keys)) { $sl = $pres.Slides.FindBySlideID($srcId[$k]); foreach ($x in $sl.Shapes) { if ($x.Name -eq '장제목' -and $x.TextFrame.TextRange.Text.Trim() -eq 'MEMO') { if (-not $memoKey -or $k -notmatch '_') { $memoKey = $k } } } }
-        if (-not $memoKey -and (Test-Path $defaultTemplate)) {
+        if ($foreign) { $memoKey = '양식MEMO' }   # 다른 디자인 양식: 그 양식의 제목 레이아웃에 MEMO(회사 템플릿 장을 섞지 않음)
+        else { foreach ($k in @($srcId.Keys)) { $sl = $pres.Slides.FindBySlideID($srcId[$k]); foreach ($x in $sl.Shapes) { if ($x.Name -eq '장제목' -and $x.TextFrame.TextRange.Text.Trim() -eq 'MEMO') { if (-not $memoKey -or $k -notmatch '_') { $memoKey = $k } } } }
+        }; if (-not $memoKey -and (Test-Path $defaultTemplate)) {
             $before = $pres.Slides.Count; [void]$pres.Slides.InsertFromFile($defaultTemplate, $before)
             for ($k = $before + 1; $k -le $pres.Slides.Count; $k++) { $srcId["회사_$($k - $before)"] = $pres.Slides.Item($k).SlideID; foreach ($x in $pres.Slides.Item($k).Shapes) { if ($x.Name -eq '장제목' -and $x.TextFrame.TextRange.Text.Trim() -eq 'MEMO') { $memoKey = "회사_$($k - $before)" } } }
         }
         if (-not $memoKey) { [void]$notes.Add("쪽 수 $($items.Count)쪽이 4의 배수가 아닌데 MEMO 장을 찾지 못해 맞추지 못했습니다.") }
         else {
-            $memoItem = if ($memoKey -match '^(.+)_(\d+)$') { [pscustomobject]@{ region = $Matches[1]; from = [int]$Matches[2] } } else { [pscustomobject]@{ from = [int]$memoKey } }
+            $memoItem = if ($memoKey -eq '양식MEMO') { [pscustomobject]@{ layout = ''; text = [pscustomobject]@{ '양식_제목' = 'MEMO' } } } elseif ($memoKey -match '^(.+)_(\d+)$') { [pscustomobject]@{ region = $Matches[1]; from = [int]$Matches[2] } } else { [pscustomobject]@{ from = [int]$memoKey } }
             $lastIsBack = $items.Count -and -not $items[$items.Count - 1].region -and [int]$items[$items.Count - 1].from -eq $tplCount
             $at = if ($lastIsBack) { $items.Count - 1 } else { $items.Count }
             for ($k = 0; $k -lt $need; $k++) { $items.Insert($at, $memoItem) }
@@ -282,12 +299,19 @@ try {
         $item = $items[$ix]
         $from = [int]$item.from; $reg = [string]$item.region
         $key = Item-Key $item
+        if ($item.PSObject.Properties.Name -contains 'layout') {   # 양식에 없는 장을 양식 디자인의 빈 장(레이아웃)으로(결정 197). 자리표시 이름: 양식_제목·양식_본문(2,3…)·양식_사진(2,3…)
+            $lay = Find-Layout $item.layout
+            $new = $pres.Slides.AddSlide($pres.Slides.Count + 1, $lay)
+            $cnt = @{}; foreach ($x in @(foreach ($y in $new.Shapes) { $y })) { if ($x.Type -ne 14) { continue }; $base = switch ($x.PlaceholderFormat.Type) { { $_ -in 1, 3 } { '양식_제목' } { $_ -in 2, 7 } { '양식_본문' } 18 { '양식_사진' } default { $null } }; if ($base) { $cnt[$base]++; $x.Name = $(if ($cnt[$base] -gt 1) { "$base$($cnt[$base])" } else { $base }) } }
+            $key = "layout_$ix"; $page = $pres.Slides.Count - $origCount; $nm = "레이아웃 '$($lay.Name)'→새 ${page}쪽"; $fromOf[$page] = -1
+        } else {
         if (-not $srcId.ContainsKey($key)) { throw $(if ($reg -eq '추가') { "slides의 add=$from 장이 추가 페이지에 없습니다." } elseif ($reg -eq '양식') { "slides의 file 장 from=$from 이 내 양식 파일에 없습니다." } elseif ($reg) { "slides의 region=$reg from=$from 장이 지역별 페이지에 없습니다." } else { "slides의 from=$from 이 템플릿 장 수(1~$tplCount)를 벗어났습니다." }) }
         $src = $pres.Slides.FindBySlideID($srcId[$key])
         $new = $src.Duplicate().Item(1)
         $new.MoveTo($pres.Slides.Count)
         $page = $pres.Slides.Count - $origCount; $nm = $(if ($reg) { "$reg ${from}장" } else { "${from}장" }) + "→새 ${page}쪽"
         if (-not $pageOf.ContainsKey($key)) { $pageOf[$key] = $page }; $fromOf[$page] = $(if ($reg -eq '추가') { 1000 + $from } elseif ($reg -eq '양식') { 2000 + $from } elseif ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다. 추가 페이지끼리는 잇는다(추가 4→5 입국 수속→현지 미팅)
+        }
         $toc = $item.toc
         if (-not $toc -and $reg -and $regCfg[$reg]) {   # 지역 자동 장은 다음 템플릿 장의 목차 줄 앞에 넣는다(예: 국내 입국 면세 한도 앞)
             $pc = @($regCfg[$reg].장 | Where-Object { [int]$_.from -eq $from -and $_.자동 })
@@ -386,6 +410,18 @@ try {
             while ($tr.BoundHeight -gt $bh0 + 3 -and $sz -gt 9) { $sz--; $tr.Font.Size = $sz }
             if ($sz -lt $bh0Size) { [void]$notes.Add("${nm}: 표지 제목이 길어 글자를 ${bh0Size}pt → ${sz}pt로 줄였습니다. PNG로 보고, 더 짧은 제목이 좋으면 고치세요.") }
         }
+        # 7-2) 다른 디자인 양식(결정 197): 빈 레이아웃 자리표시는 지우고, 바꾸지 않은 양식 글·사진과 남은 연락처를 잡는다(keep에 적은 도형은 그대로 둠)
+        if ($foreign) {
+            foreach ($x in @(foreach ($y in $new.Shapes) { $y })) { if ($x.Type -eq 14 -and $x.Name -like '양식_*' -and -not ($x.HasTextFrame -and $x.TextFrame.HasText) -and $x.PlaceholderFormat.ContainedType -ne 13) { $x.Delete() } }
+            $keep = @($item.keep | ForEach-Object { [string]$_ }); $picKeys = @(if ($item.pictures) { $item.pictures.PSObject.Properties.Name })
+            foreach ($x in $new.Shapes) {
+                if ($x.Name -notmatch '^양식_\d+_\d+_(.+)$' -or $x.Name -in $keep) { continue }
+                $f = Shape-Text $x
+                if ($Matches[1] -eq '사진' -and $x.Name -notin $picKeys) { [void]$leftIssues.Add("${page}쪽: 양식 사진이 그대로 남음 ($($x.Name)) → 이번 행사 사진(pictures)·지우기(delete)·그대로 둘 장식이면 keep") }
+                elseif ($origTxt[$x.Name] -and $f -eq $origTxt[$x.Name]) { [void]$leftIssues.Add("${page}쪽: 양식 글이 그대로 남음 '$(if ($f.Length -gt 30) { $f.Substring(0, 30) + '…' } else { $f })' ($($x.Name)) → 이번 행사 글로 바꾸기·지우기, 그대로 둘 제목 글이면 keep") }
+            }
+            foreach ($x in $new.Shapes) { $f = Shape-Text $x; foreach ($mm in [regex]::Matches($f, $contact)) { if (-not $specRaw.Contains($mm.Value)) { [void]$leftIssues.Add("${page}쪽: 양식의 연락처가 남음 '$($mm.Value)' ($($x.Name)) → 이번 행사 연락처로 바꾸거나 지우기") } } }
+        }
         # 7) 템플릿 예시 흔적: 템플릿에 채워 둔 가짜 행사(도쿄 등) 글이 그대로 남았는지. 예시 단어가 내용.json에 없을 때만 걸린다(그 행사가 진짜 도쿄면 안 걸림)
         foreach ($x in $new.Shapes) {
             $o = $origTxt[$x.Name]; if (-not $o) { continue }; $f = Shape-Text $x
@@ -477,6 +513,18 @@ try {
             }
         }
         Log '채움: 바탕(마스터·레이아웃)'
+    }
+    if ($foreign) {   # 다른 디자인 양식의 바탕 글·그림(다른 회사 이름·로고·연락처). 이번에 쓴 레이아웃과 마스터만 본다. master.keep에 적은 것은 그대로 둠
+        $used = @(foreach ($s in $pres.Slides) { $s.CustomLayout.Name }) | Select-Object -Unique; $mkeep = @($cfg.master.keep | ForEach-Object { [string]$_ })
+        foreach ($b in @($pres.SlideMaster) + @(foreach ($l in $pres.SlideMaster.CustomLayouts) { if ($l.Name -in $used) { $l } })) {
+            foreach ($x in $b.Shapes) {
+                if (-not $baseOrig.ContainsKey($x.Name) -or $x.Name -in $mkeep) { continue }
+                $f = Shape-Text $x
+                if ($x.Name -like '*_사진') { [void]$leftIssues.Add("바탕($($b.Name)): 양식 그림(로고 등)이 그대로 남음 ($($x.Name)) → master.logos로 바꾸기·master.delete, 그대로 둘 장식이면 master.keep") }
+                elseif ($f -and $f -eq $baseOrig[$x.Name]) { [void]$leftIssues.Add("바탕($($b.Name)): 양식 글이 그대로 남음 '$f' ($($x.Name)) → master.replace·master.delete, 그대로 둘 글이면 master.keep") }
+                foreach ($mm in [regex]::Matches($f, $contact)) { if (-not $specRaw.Contains($mm.Value)) { [void]$leftIssues.Add("바탕($($b.Name)): 양식의 연락처가 남음 '$($mm.Value)' ($($x.Name))") } }
+            }
+        }
     }
 
     $pres.SaveAs($outPath, 24)   # 24 = pptx
