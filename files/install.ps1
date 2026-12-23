@@ -98,6 +98,8 @@ foreach ($s in Get-ChildItem (Join-Path $here 'skills') -Directory) {
 }
 # 3b) 하비 상태 창(결정 115·129·130·133): 프로그램\하비창\(창·그림·훅 설정 도구) + 프로그램\상태알림.py
 #   윈도우 시작 때 자동 실행은 넣지 않는다. 하비를 쓸 때(바로가기, 하비 창의 첫 훅) 켜진다.
+robocopy (Join-Path $here 'plugins') (Join-Path $prog 'plugins') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null   # 루루(model-router, 결정 159). C:\HABI\.claude\settings.json에서만 켠다
+if ($LASTEXITCODE -ge 8) { $warn += "루루: 복사 실패 (robocopy $LASTEXITCODE)" }
 robocopy (Join-Path $here '하비창') (Join-Path $prog '하비창') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { $warn += "하비 상태 창: 복사 실패 (robocopy $LASTEXITCODE)" }
 Copy-Item (Join-Path $here '상태알림.py') (Join-Path $prog '상태알림.py') -Force
@@ -178,7 +180,7 @@ elseif (-not (Test-Path $cfgFile)) {   # 사용자가 만든 파일이면 덮어
 #   훅은 하비 세션(hanabiz-helper)에서만 상태를 쓰고, 실패해도 Claude 작업을 멈추지 않는다(비동기·종료 코드 0)
 $settings = Join-Path $cl 'settings.json'; $hooksDone = $false
 if ($py) {
-    $r = & $py (Join-Path $prog '하비창\훅설정.py') install --settings $settings --python $py --script (Join-Path $prog '상태알림.py') 2>&1
+    $r = & $py (Join-Path $prog '하비창\훅설정.py') install --settings $settings --python $py --script (Join-Path $prog '상태알림.py') --plugins (Join-Path $prog 'plugins') --user-settings (Join-Path $userCl 'settings.json') 2>&1
     Log "훅설정: $r"
     if ($LASTEXITCODE -eq 0) { $hooksDone = $true; $ok += '하비 상태 창: 훅을 클로드 설정에 넣음 (원래 설정은 그대로)' }
     else { $warn += "하비 상태 창: 클로드 설정 파일($settings)을 읽지 못해 훅을 넣지 않았습니다. 하비는 쓸 수 있고, 하비 창 그림만 안 바뀝니다." }
