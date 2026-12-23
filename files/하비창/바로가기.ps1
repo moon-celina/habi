@@ -6,12 +6,22 @@
 #  - 설치 기록(hanabiz_install.json)의 shortcut·startMenu·links·shortcutVersion을 고친다. 한 일은 한 줄씩 출력(호출한 쪽이 기록에 남김).
 param([string]$HabiRoot, [string]$ClaudeDir)
 $ErrorActionPreference = 'Stop'
-$work = if ($HabiRoot) { $HabiRoot } elseif ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }
-$prog = Join-Path $work '프로그램'
+$progReal = Split-Path $PSScriptRoot -Parent   # 이 파일이 실제로 있는 프로그램 폴더
+$hp = Join-Path $progReal '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path $progReal '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths $HabiRoot   # 폴더 이름은 경로표.json 한 곳에(결정 176~178)
+$work = $HB['뿌리']
+$prog = $progReal   # 바로가기는 지금 프로그램이 있는 자리를 가리킨다(폴더 정리 뒤에는 다시 맞춘다)
 $cl = if ($ClaudeDir) { $ClaudeDir } else { Join-Path $work '.claude' }
 $manPath = Join-Path $cl 'hanabiz_install.json'
 if (-not (Test-Path $manPath)) { '바로가기: 설치 기록이 없어 건너뜀'; exit 0 }
 $man = Get-Content $manPath -Raw -Encoding UTF8 | ConvertFrom-Json
+# 폴더 자리가 표와 다르면(판 17 이하 업데이트가 이 판을 옛 자리에 받음, 결정 174) 그 업데이트가 끝난 뒤 폴더를 맞추도록 따로 띄운다(update.ps1 -Migrate가 기다림)
+$layoutNow = ([pscustomobject](Get-HabiRel).옮길것 | ConvertTo-Json -Compress)
+$layoutWas = if ($man.PSObject.Properties['경로'] -and $man.경로) { $man.경로 | ConvertTo-Json -Compress } else { '' }
+if ($layoutNow -ne $layoutWas -and -not $env:HABI_MIGRATING -and (Test-Path -LiteralPath (Join-Path $prog 'update.ps1'))) {   # 폴더 정리 중에 부른 것이면 띄우지 않음
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $prog 'update.ps1')`" -Migrate -HabiRoot `"$work`" -ClaudeDir `"$cl`""
+    '폴더 정리를 이어서 함(업데이트가 끝난 뒤)'
+}
 function Set-Key($k, $v) { if ($man.PSObject.Properties[$k]) { $man.$k = $v } else { $man | Add-Member -NotePropertyName $k -NotePropertyValue $v } }
 
 # 실제 바탕화면·시작 메뉴는 레지스트리(펼친 경로)로 본다. GetFolderPath는 USERPROFILE 같은 환경 변수를 따라가서 시험(가짜 사용자 폴더)과 구별이 안 됨

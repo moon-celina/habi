@@ -1,11 +1,11 @@
-﻿# 내 기본 안내문 (대표 결정 168~170, 114를 합침). 팀원마다 '늘 넣을 장과 순서'를 C:\HABI\내기본안내문.md 하나에 둔다.
+﻿# 내 기본 안내문 (대표 결정 168~170, 114를 합침). 팀원마다 '늘 넣을 장과 순서'를 {안내문.내기본안내문} 하나에 둔다.
 #   my_base.ps1 -Status            지금 쓰는 구성(없으면 회사 기본) + 회사 디자인이 바뀌었으면 '[물어볼 것]' 한 줄
 #   my_base.ps1 -Default           회사 기본 장 목록(기본 n) + 추가 페이지 목록(추가 n). 말로 고칠 때 이 이름으로 md를 쓴다
 #   my_base.ps1 -Save "기본 1,기본 3,추가 10,기본 12"   말로 정한 장 순서를 저장(버튼 확인 뒤). 앞의 것은 백업, 디자인·양식 파일 줄은 그대로
-#   my_base.ps1 -Import <pptx> [-Name <이름>]   직접 고친 PPT를 내 양식으로: C:\HABI\내양식\<yyMMdd>_<이름>.pptx로 복사, 목차 줄 이름을 그 파일 장 번호에 맞추고, 장 목록을 md에
+#   my_base.ps1 -Import <pptx> [-Name <이름>]   직접 고친 PPT를 내 양식으로: {안내문.내양식}\<yyMMdd>_<이름>.pptx로 복사, 목차 줄 이름을 그 파일 장 번호에 맞추고, 장 목록을 md에
 #   my_base.ps1 -Ack               회사 디자인이 바뀌었다는 질문을 한 번 했음(다시 안 물음, 내 양식은 그대로)
 #   my_base.ps1 -UseCompanyDesign  내 장 구성은 그대로, 디자인만 회사 새 판으로(양식 n → 같은 이름의 기본 n·추가 n, 없는 장만 양식 파일에서)
-#   my_base.ps1 -Reset             '회사 기본으로 돌려줘': md·내양식\을 C:\HABI\내기본_백업\<yyMMdd_HHmm>\ 로 옮김
+#   my_base.ps1 -Reset             '회사 기본으로 돌려줘': md·내양식\을 {안내문.내기본_백업}\<yyMMdd_HHmm>\ 로 옮김
 #   my_base.ps1 -Restore [-From <백업 폴더 이름>]   백업에서 되살림(없으면 가장 최근). 지금 것은 먼저 백업
 #   my_base.ps1 -Backups           백업 목록
 # 업데이트·지우기는 이 파일들을 건드리지 않는다(update.ps1·uninstall.ps1은 정해진 파일만 다룸, 시험_업데이트가 확인).
@@ -14,8 +14,12 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $skill = Split-Path $PSScriptRoot -Parent
-$habi = if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }
-$md = Join-Path $habi '내기본안내문.md'; $formDir = Join-Path $habi '내양식'; $bakRoot = Join-Path $habi '내기본_백업'
+# 하비 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178). 스킬 폴더가 연결(정션)이면 실제 자리로 따라가 하비경로.ps1을 찾는다
+$sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType) { $sk = Get-Item -LiteralPath @($sk.Target)[0] -Force }
+$hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths
+$md = $HB['안내문.내기본안내문']; $formDir = $HB['안내문.내양식']; $bakRoot = $HB['안내문.내기본_백업']
+New-Item -ItemType Directory -Force $HB['안내문.내설정'] | Out-Null
 $company = Join-Path $skill 'template\안내문_템플릿.pptx'; $addFile = Join-Path $skill 'template\추가 페이지\추가 페이지.pptx'
 $utf8 = New-Object Text.UTF8Encoding $true
 
@@ -158,8 +162,8 @@ if ($Restore) {
     $bak = Backup-Now
     if (Test-Path -LiteralPath $md) { Remove-Item -LiteralPath $md -Force }
     if (Test-Path $formDir) { Remove-Item $formDir -Recurse -Force }
-    if (Test-Path (Join-Path $src '내기본안내문.md')) { Copy-Item (Join-Path $src '내기본안내문.md') $md }
-    if (Test-Path (Join-Path $src '내양식')) { Copy-Item (Join-Path $src '내양식') $formDir -Recurse }
+    if (Test-Path (Join-Path $src (Split-Path $md -Leaf))) { Copy-Item (Join-Path $src (Split-Path $md -Leaf)) $md }
+    if (Test-Path (Join-Path $src (Split-Path $formDir -Leaf))) { Copy-Item (Join-Path $src (Split-Path $formDir -Leaf)) $formDir -Recurse }
     "되살렸습니다: $(Split-Path $src -Leaf)$(if ($bak) { " (되살리기 전 것은 $bak)" })"
     exit 0
 }

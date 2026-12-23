@@ -1,10 +1,10 @@
-﻿# 하비 상태 창 (C:\HABI\프로그램\하비창\하비창.ps1)
+﻿# 하비 상태 창 ({프로그램}\하비창\하비창.ps1). 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178)
 #  - 바탕화면 위에 뜨는 작은 투명 창: 하비 그림(상태 01~07 움직임) + 왼쪽 한 줄 글(3초 보이고 사라짐)
-#  - C:\HABI\상태.json을 0.5초마다 읽는다(상태알림.py가 씀). 창이 꺼져 있어도 Claude 작업에는 상관없다.
-#  - 끌어서 옮기면 자리를 기억(C:\HABI\하비창_위치.json). 두 번 누르면 마지막 하비 대화로(클로드 앱).
+#  - {상태}를 0.5초마다 읽는다(상태알림.py가 씀). 창이 꺼져 있어도 Claude 작업에는 상관없다.
+#  - 끌어서 옮기면 자리를 기억({창위치}). 두 번 누르면 마지막 하비 대화로(클로드 앱).
 #  - 오른쪽 클릭 → 하비와 대화하기 / 행사별 대화 이어서(최근 5개) / 새 일 시작 / 지금 업데이트 / 하비 점검 / 처음 자리로 / 하비 창 닫기.
 #  - 켤 때 그 자리에 다른 캐릭터 창(항상 위 + 투명/도구 창, 또는 피할창.txt에 적은 창)이 있으면 옆으로 비킨다(결정 115).
-#  - 윈도우 기본 PowerShell 5.1 + WPF만 쓴다(설치할 것 없음). 오류는 C:\HABI\로그\하비창.log
+#  - 윈도우 기본 PowerShell 5.1 + WPF만 쓴다(설치할 것 없음). 오류는 {로그}\하비창.log
 # 시험용: -Snap <png> -SnapDpi 144  → 1.5초 뒤 창 내용을 그 DPI로 그려 PNG로 저장(배율 150% 선명도 확인)
 #         -SnapMenu 를 더하면 창 대신 우클릭 메뉴를 열어(첫 행사 줄 키보드 선택) 그 메뉴만 그린다
 # 말풍선 자리(결정 134): 오른쪽 끝 = 하비 그림의 보이는 부분 왼쪽 끝 - 8(화면 배율만큼 커짐). 글이 길면 왼쪽으로만 늘어남.
@@ -13,10 +13,11 @@
 param([string]$Snap, [int]$SnapDpi = 144, [int]$Size = 128, [switch]$SnapExit, [string]$Py, [switch]$SnapMenu)   # -Py: 대화 열기에 쓸 파이썬(상태알림.py가 넘김)   # -Size: 하비 크기(기본 128 — 결정 141, 시험 때 256·64)
 
 $ErrorActionPreference = 'Stop'
-$root   = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent      # <root>\프로그램\하비창 → <root>
-$state  = Join-Path $root '상태.json'
-$posFile = Join-Path $root '하비창_위치.json'
-$logDir = Join-Path $root '로그'; New-Item -ItemType Directory -Force $logDir | Out-Null
+$hp = Join-Path (Split-Path $PSScriptRoot -Parent) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path $PSScriptRoot '하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths
+$state  = $HB['상태']
+$posFile = $HB['창위치']
+$logDir = $HB['로그']; New-Item -ItemType Directory -Force $logDir | Out-Null
 $logFile = Join-Path $logDir '하비창.log'
 function Log($m) { try { Add-Content $logFile "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" -Encoding UTF8 } catch {} }
 
@@ -452,7 +453,7 @@ try {
         update = 'M13,8 A5,5 0 1 1 11.5,4.5 M11.8,1.8 V4.8 H8.8'
         check = 'M7,2.5 A4.5,4.5 0 1 1 6.99,2.5 Z M10.3,10.3 L14,14'
     }
-    $progDir = Split-Path $PSScriptRoot -Parent   # C:\HABI\프로그램
+    $progDir = Split-Path $PSScriptRoot -Parent   # {프로그램}
     function Start-Tool($file, $extra = '') {   # 하비 지금 업데이트 / 하비 점검 (결정 161: 바탕화면 대신 이 메뉴와 시작 메뉴에)
         $f = Join-Path $progDir $file; if (-not (Test-Path $f)) { return }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$f`" $extra".TrimEnd()
@@ -508,7 +509,7 @@ try {
         Add-Row 'talk' '#6B3FD4' $t1 { Open-Talk 'last' } | Out-Null
         $h = New-Text '이어서 하기' 11 'SemiBold' $GREY; $h.Margin = '14,0,0,0'; Add-Plain $h 22
         $talks = @()
-        try { $talks = @((Get-Content (Join-Path $root '대화목록.json') -Raw -Encoding UTF8 | ConvertFrom-Json).sessions | Where-Object { $_.event }) } catch {}
+        try { $talks = @((Get-Content $HB['대화목록'] -Raw -Encoding UTF8 | ConvertFrom-Json).sessions | Where-Object { $_.event }) } catch {}
         $seen = [ordered]@{}
         foreach ($t in $talks) { if ($seen.Count -lt 5 -and -not $seen.Contains($t.event)) { $seen[$t.event] = $t.id } }
         if ($seen.Count -eq 0) {

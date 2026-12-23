@@ -1,20 +1,40 @@
-# 하비 상태 알림 (C:\HABI\프로그램\상태알림.py) — 하비 창이 읽는 C:\HABI\상태.json을 쓴다.
+# 하비 상태 알림 ({프로그램}\상태알림.py) — 하비 창이 읽는 {상태}를 쓴다. 폴더 이름은 옆의 경로표.json 한 곳에(결정 176~178).
 #   python 상태알림.py --hook                         Claude Code 훅이 부른다(입력 = 표준 입력 JSON)
 #   python 상태알림.py --doing "호텔 사진 찾는 중"      하비(hanabiz-helper)가 지금 하는 일 한 줄을 넣는다(--state 03 도 가능)
 #   python 상태알림.py --open                         하비 창 켜기(이미 켜져 있으면 아무것도 안 함)
 #   pythonw 상태알림.py --start                       바탕화면 '하비': 하비 창 켜기 + 클로드 앱에서 하비 대화 열기(결정 135·136)
 #   pythonw 상태알림.py --talk last|new|<대화 id>      클로드 앱에서 마지막 하비 대화 / 새 대화 / 그 대화로 가기(결정 137)
-# 무슨 일이 있어도 종료 코드 0: 알림이 실패해도 Claude 작업은 멈추지 않는다. 오류는 C:\HABI\로그\상태알림.log에만.
+# 무슨 일이 있어도 종료 코드 0: 알림이 실패해도 Claude 작업은 멈추지 않는다. 오류는 {로그}\상태알림.log에만.
 # 하비 세션만 다룬다: agent_type이 hanabiz-helper인 훅(--agent 창 또는 하비를 부른 하위 작업)과, 그 하비 창 세션 안의 하위 작업.
 import json, os, re, shutil, subprocess, sys, time
 from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                      # 프로그램\ 의 부모 = C:\HABI (시험 땐 임시 폴더)
-STATE_FILE = os.path.join(ROOT, "상태.json")
-TALKS_FILE = os.path.join(ROOT, "대화목록.json")   # 하비 대화(세션) id·작업 폴더·행사·마지막 시각 (결정 137)
+
+
+def habi_paths():
+    """경로표.json → (뿌리, 표). 뿌리 찾는 순서는 하비경로.ps1과 같다: HABI_HOME(시험) → 위로 올라가며 .claude\\hanabiz_install.json → C:\\HABI"""
+    p = os.path.join(HERE, "경로표.json")
+    if not os.path.isfile(p):  # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+        p = os.path.join(HERE, "하비창", "경로표.json")
+    with open(p, encoding="utf-8-sig") as f:
+        t = json.load(f)
+    root = os.environ.get("HABI_HOME")
+    d = HERE
+    while not root and d and os.path.dirname(d) != d:
+        if os.path.isfile(os.path.join(d, ".claude", "hanabiz_install.json")):
+            root = d
+        d = os.path.dirname(d)
+    return root or "C:\\HABI", t
+
+
+ROOT, _T = habi_paths()
+_PROG_AREA = os.path.join(ROOT, _T["맨위"]["하비프로그램"])
+STATE_FILE = os.path.join(_PROG_AREA, _T["하비프로그램"]["상태"])
+TALKS_FILE = os.path.join(_PROG_AREA, _T["하비프로그램"]["대화목록"])   # 하비 대화(세션) id·작업 폴더·행사·마지막 시각 (결정 137)
+EVENTS_DIR = _T["맨위"]["행사별작업"]                                     # 행사 폴더들이 있는 폴더 이름
 NEW_TALK_TEXT = "하비야, 새 일 시작할게"          # 새 대화 칸에 미리 넣는 글(사용자가 Enter만 누르면 하비가 인사)
-LOG_FILE = os.path.join(ROOT, "로그", "상태알림.log")
+LOG_FILE = os.path.join(_PROG_AREA, _T["하비프로그램"]["로그"], "상태알림.log")
 WINDOW_PS1 = os.path.join(HERE, "하비창", "하비창.ps1")
 MUTEX = "Local\\HabiStatusWindow"                 # 하비창.ps1과 같은 이름
 AGENT = "hanabiz-helper"
@@ -141,8 +161,8 @@ def is_habi(ev, st):
     return bool(sid) and sid == st.get("session")   # 하비 창 세션 안의 다른 하위 작업
 
 
-# ---- 하비 대화 목록 (결정 137): 행사 폴더 C:\HABI\projects\<행사>\ 에 쓰면 그 대화와 짝짓고, 다음 요청 때 대화 제목을 행사 이름으로
-EVENT_RE = re.compile(r"[\\/]projects[\\/]+([^\\/\"'\r\n*?<>|:]+)[\\/]", re.I)
+# ---- 하비 대화 목록 (결정 137): 행사 폴더 {행사별작업}\<행사>\ 에 쓰면 그 대화와 짝짓고, 다음 요청 때 대화 제목을 행사 이름으로
+EVENT_RE = re.compile(r"[\\/]" + re.escape(EVENTS_DIR) + r"[\\/]+([^_\\/\"'\r\n*?<>|:][^\\/\"'\r\n*?<>|:]*)[\\/]", re.I)   # '_'로 시작하는 폴더(_글로바꾼파일)는 행사 아님
 
 
 def load_talks():

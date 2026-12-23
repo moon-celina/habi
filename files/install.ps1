@@ -1,5 +1,5 @@
 ﻿# 하나비즈 도우미 설치 (설치하기.bat이 부른다)
-#  - 관리자 권한이 필요 없다. 프로그램은 C:\HABI\프로그램, 에이전트·스킬·상태 훅은 프로젝트 범위 C:\HABI\.claude\ 에만(결정 154), 글꼴은 사용자 글꼴로 넣는다.
+#  - 관리자 권한이 필요 없다. 프로그램은 {프로그램}(폴더 이름은 경로표.json 한 곳에, 결정 174~178), 에이전트·스킬·상태 훅은 프로젝트 범위 C:\HABI\.claude\ 에만(결정 154), 글꼴은 사용자 글꼴로 넣는다.
 #  - 사용자 클로드 설정(~\.claude)은 쓰지 않는다. 다른 도우미·공용 폴더와 섞이지 않게. 옛 판이 거기 남긴 하비 흔적만 정리한다.
 #  - 정션·심볼릭 링크로 된 폴더 안에는 쓰지 않는다(링크면 멈추고 설치결과에 남김).
 #  - 여러 번 실행해도 안전하다. 이미 있는 것은 건너뛰거나 새 판으로 바꾼다.
@@ -12,11 +12,12 @@ $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $here    = $PSScriptRoot
 $version = (Get-Content (Join-Path $here 'VERSION.txt') -Raw).Trim()
-# 작업 폴더(대표 결정 127): C:\HABI (안내문은 C:\HABI\projects\<YYMM 행사명 지역>\). 시험 때는 HABI_HOME 또는 가짜 사용자 폴더 안 HABI
+# 작업 폴더(대표 결정 127·176): C:\HABI (행사 결과는 {행사별작업}\<YYMM 행사명 지역>\<기능>\). 시험 때는 HABI_HOME 또는 가짜 사용자 폴더 안 HABI
 $work    = if ($HabiRoot) { $HabiRoot } elseif ($env:HABI_HOME) { $env:HABI_HOME } elseif ($TestMode) { Join-Path $env:USERPROFILE 'HABI' } else { 'C:\HABI' }
+. (Join-Path $here '하비경로.ps1'); $HB = Get-HabiPaths $work   # 폴더 이름은 경로표.json 한 곳에
 $cl      = if ($ClaudeDir) { $ClaudeDir } else { Join-Path $work '.claude' }   # 프로젝트 범위: C:\HABI에서 연 대화만 읽는다
 $userCl  = Join-Path $env:USERPROFILE '.claude'   # 옛 판(v13 앞) 흔적을 찾는 곳. 여기에는 새로 쓰지 않는다
-$prog    = Join-Path $work '프로그램'   # 하비 프로그램 파일 실제 위치(결정 128)
+$prog    = $HB['프로그램']   # 하비 프로그램 파일 실제 위치(결정 128·174)
 $desktop = if ($TestMode) { Join-Path $env:USERPROFILE 'Desktop' } else { [Environment]::GetFolderPath('Desktop') }
 $fontReg = if ($TestMode) { 'HKCU:\Software\HanabizInstallTest\Fonts' } else { 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts' }
 $fontDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
@@ -29,7 +30,7 @@ foreach ($d in $work, $cl, (Join-Path $cl 'agents'), (Join-Path $cl 'skills'), $
     if ($ln) {
         $m = "설치를 멈췄습니다: $d 가 링크 폴더($ln) 안에 있습니다. 다른 곳의 파일이 섞이지 않게 링크 폴더 안에는 설치하지 않습니다. 망치에게 알려 주세요."
         Write-Host $m -ForegroundColor Red; [IO.File]::WriteAllLines((Join-Path $env:TEMP '하비_설치결과.txt'), @("[확인] $m"), (New-Object Text.UTF8Encoding $true))
-        if (-not (Get-LinkedAncestor $work)) { New-Item -ItemType Directory -Force $work | Out-Null; [IO.File]::WriteAllLines((Join-Path $work '설치결과.txt'), @("[확인] $m"), (New-Object Text.UTF8Encoding $true)) }
+        if (-not (Get-LinkedAncestor $work)) { New-Item -ItemType Directory -Force (Split-Path $HB['설치결과']) | Out-Null; [IO.File]::WriteAllLines($HB['설치결과'], @("[확인] $m"), (New-Object Text.UTF8Encoding $true)) }
         exit 2
     }
 }
@@ -55,6 +56,13 @@ if ((Test-Path (Join-Path $userCl 'hanabiz_install.json')) -and ([IO.Path]::GetF
 
 # 지난번 설치 기록 (지우기.bat이 우리가 넣은 것만 지우려고 쓴다)
 $man = if (Test-Path $manPath) { Get-Content $manPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+# 이미 깐 PC(판 17 이하 등)는 먼저 폴더 자리를 맞춘다(결정 174~178): 사용자 파일은 복사 → 해시 대조 → 옛 것 정리. 연결·훅·예약 작업은 아래 설치가 새로 한다
+if ($man) {
+    $mv = @(& (Join-Path $here 'update.ps1') -Migrate -MoveOnly -HabiRoot $work -ClaudeDir $cl 2>&1 | ForEach-Object { "$_" })
+    if ($mv -match '폴더 정리') { $ok += ($mv -match '폴더 정리' | Select-Object -Last 1) -replace '^\S+ \S+ ', '' }
+    if ($mv -match '\[확인\]|실패') { $warn += "폴더 정리: $(($mv -match '\[확인\]|실패') -join ' ')" }
+    $man = Get-Content $manPath -Raw -Encoding UTF8 | ConvertFrom-Json
+}
 $fontsMine = @(); if ($man -and $man.fonts) { $fontsMine = @($man.fonts) }
 
 # 1) 터미널용 claude 명령 확인 (설치는 하지 않는다). 있으면 바탕화면 바로가기, 없으면 클로드 앱 Code 탭 안내 (결정 26)
@@ -65,7 +73,7 @@ if ($hasCli) {   # 로그인 상태만 본다(이메일 등은 읽지 않음, �
     if ($li) { $ok += '클로드 코드 명령(claude): 있음, 로그인됨' } else { $warn += "클로드 코드 명령(claude)에 로그인되어 있지 않습니다. 하비를 두 번 누르면 클로드 앱만 열립니다. 클로드 앱에서 로그인했는지 확인해 주세요." }
 } else { $ok += '클로드 코드 명령(claude): 없음 → 하비를 두 번 누르면 클로드 앱만 앞으로 오고, 왼쪽 목록에서 행사 대화를 고릅니다' }
 
-# 2·3) 프로그램 파일은 C:\HABI\프로그램\ 에 두고(대표 결정 128), 클로드가 찾는 .claude 쪽에는 연결만 둔다.
+# 2·3) 프로그램 파일은 {프로그램}\ 에 두고(대표 결정 128·174), 클로드가 찾는 .claude 쪽에는 연결만 둔다.
 #   스킬: .claude\skills\<이름> = 프로그램\skills\<이름>을 가리키는 디렉터리 정션(mklink /J, 관리자 권한 불필요)
 #   에이전트: .claude\agents\<이름>.md = 프로그램\agents\<이름>.md의 하드링크(안 되면 복사본). agents 폴더 통째 정션은 사용자 기존 에이전트를 가려서 쓰지 않는다
 #   같은 이름의 남의 파일·폴더(우리 표시 없음)는 덮어쓰지 않는다(결정 116). 예전 판이 복사해 둔 우리 폴더는 정션으로 바꾼다.
@@ -91,6 +99,7 @@ foreach ($s in Get-ChildItem (Join-Path $here 'skills') -Directory) {
     cmd /c "mklink /J `"$dst`" `"$src`"" | Out-Null
     if (-not (Test-Junction $dst)) {   # 보안 프로그램이 연결을 막으면 복사본으로 대신한다(위험분석 1). 업데이트가 복사본도 새 판으로 맞춘다
         robocopy $src $dst /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        foreach ($f in '경로표.json', '하비경로.ps1') { Copy-Item (Join-Path $here $f) (Join-Path $cl $f) -Force }   # 복사본 스킬이 경로표를 찾는 자리(스킬 폴더 두 칸 위)
         if ($LASTEXITCODE -ge 8) { $warn += "스킬 $($s.Name): 연결(정션)도 복사도 못 했습니다 ($dst). 보안 프로그램이 막는지 확인해 주세요."; continue }
         $ok += "스킬 $($s.Name) (연결이 막혀 복사본으로)"; $skillsMine += $s.Name; continue
     }
@@ -104,20 +113,20 @@ robocopy (Join-Path $here '하비창') (Join-Path $prog '하비창') /MIR /NFL /
 if ($LASTEXITCODE -ge 8) { $warn += "하비 상태 창: 복사 실패 (robocopy $LASTEXITCODE)" }
 Copy-Item (Join-Path $here '상태알림.py') (Join-Path $prog '상태알림.py') -Force
 # 3c) 자동 업데이트 프로그램·판 번호·점검 모으기(결정 96, 위험분석 28), 회사 로고(결정 105: 공개 묶음에는 없고 처음 설치 파일의 '로고' 폴더에만), 기본 템플릿 사본(결정 122·128)
-foreach ($f in 'VERSION.txt', 'update.ps1', 'uninstall.ps1', '업데이트주소.txt', '점검모으기.ps1', 'manifest.txt') { if (Test-Path (Join-Path $here $f)) { Copy-Item (Join-Path $here $f) (Join-Path $prog $f) -Force } }   # manifest = 받은 그대로의 해시(팀원이 고친 파일 찾기, 결정 155)
+foreach ($f in 'VERSION.txt', 'update.ps1', 'uninstall.ps1', '업데이트주소.txt', '점검모으기.ps1', 'manifest.txt', '경로표.json', '하비경로.ps1') { if (Test-Path (Join-Path $here $f)) { Copy-Item (Join-Path $here $f) (Join-Path $prog $f) -Force } }   # manifest = 받은 그대로의 해시(팀원이 고친 파일 찾기, 결정 155)
 # 내 규칙(결정 155): 팀원이 하비에게 "앞으로 이렇게 해 줘" 한 것을 하비가 적는 곳. 빈 틀만 만들고, 업데이트·지우기는 손대지 않는다
-$myRules = Join-Path $work '내규칙.md'
-if (-not (Test-Path $myRules)) { [IO.File]::WriteAllText($myRules, "# 내 규칙 (이 PC에서만, 업데이트·지우기가 손대지 않음)`n- 하비에게 `"앞으로 이렇게 해 줘`"라고 하면 하비가 아래에 날짜와 한 줄로 적고 다음부터 따릅니다. 직접 적어도 됩니다.`n", (New-Object Text.UTF8Encoding $false)); $ok += "내 규칙 파일: $myRules" }
-if ($Channel) { [IO.File]::WriteAllText((Join-Path $work '채널.txt'), $Channel, (New-Object Text.UTF8Encoding $false)); $ok += "업데이트 채널: $Channel" }
-$logoSrc = Join-Path (Split-Path $here -Parent) '로고'; $logoDir = Join-Path $work '로고'
+$myRules = $HB['내규칙']; New-Item -ItemType Directory -Force $HB['행사별작업'], $HB['회사자료'], (Split-Path $myRules), $HB['하비프로그램'] | Out-Null
+if (-not (Test-Path -LiteralPath $myRules)) { [IO.File]::WriteAllText($myRules, "# 내 규칙 (이 PC에서만, 업데이트·지우기가 손대지 않음)`n- 하비에게 `"앞으로 이렇게 해 줘`"라고 하면 하비가 아래에 날짜와 한 줄로 적고 다음부터 따릅니다. 직접 적어도 됩니다.`n", (New-Object Text.UTF8Encoding $false)); $ok += "내 규칙 파일: $myRules" }
+if ($Channel) { [IO.File]::WriteAllText($HB['채널'], $Channel, (New-Object Text.UTF8Encoding $false)); $ok += "업데이트 채널: $Channel" }
+$logoSrc = Join-Path (Split-Path $here -Parent) '로고'; $logoDir = $HB['로고']
 if (Test-Path (Join-Path $logoSrc '*.png')) { New-Item -ItemType Directory -Force $logoDir | Out-Null; Copy-Item (Join-Path $logoSrc '*.png') $logoDir -Force; $ok += "회사 로고: $logoDir" }
-$imgSrc = Join-Path (Split-Path $here -Parent) '그림'; $imgDir = Join-Path $work '그림'   # 남이 만든 공항 지도·물품 사진(결정 151): 처음 설치 파일에만
+$imgSrc = Join-Path (Split-Path $here -Parent) '그림'; $imgDir = $HB['안내문.그림']   # 남이 만든 공항 지도·물품 사진(결정 151): 처음 설치 파일에만
 if (Test-Path (Join-Path $imgSrc '그림_목록.txt')) { New-Item -ItemType Directory -Force $imgDir | Out-Null; Copy-Item (Join-Path $imgSrc '*') $imgDir -Recurse -Force; $ok += "사내 그림: $imgDir" }
 elseif (-not (Test-Path (Join-Path $imgDir '그림_목록.txt'))) { $warn += "'그림' 폴더가 없습니다. 처음 설치 파일을 압축을 푼 그대로 다시 실행해 주세요. 없으면 공항 지도·반입 물품 사진 칸이 '그림 자리'로 남습니다." }
 if (-not (Test-Path (Join-Path $logoSrc '*.png')) -and -not (Test-Path (Join-Path $logoDir '*.png'))) { $warn += "회사 로고 폴더가 없습니다. 처음 설치 파일(노션 첨부)을 압축을 푼 그대로(설치하기.bat 옆에 '로고' 폴더) 다시 실행해 주세요. 로고 없이 만들면 로고 칸이 빠집니다." }
 foreach ($m in @(& (Join-Path $prog 'update.ps1') -SyncTemplate -HabiRoot $work -ClaudeDir $cl)) { if ($m) { $warn += "기본 템플릿: $m" } }
-if (Test-Path (Join-Path $work '기본템플릿_출발전안내문.pptx')) { $ok += "기본 템플릿 사본: $(Join-Path $work '기본템플릿_출발전안내문.pptx')" }
-else { $warn += "기본 템플릿 사본(C:\HABI\기본템플릿_출발전안내문.pptx)을 만들지 못했습니다. 설치하기.bat을 다시 실행하거나 망치에게 알려 주세요." }
+if (Test-Path -LiteralPath $HB['안내문.기본템플릿']) { $ok += "회사 양식 사본: $($HB['안내문.회사'])" }
+else { $warn += "기본 템플릿 사본($($HB['안내문.기본템플릿']))을 만들지 못했습니다. 설치하기.bat을 다시 실행하거나 망치에게 알려 주세요." }
 
 # 4) 글꼴: 사용자 글꼴로 설치 (관리자 권한 없이). 이미 있으면 건너뜀
 if (-not $TestMode) {
@@ -193,17 +202,19 @@ if ($ppt) { $cv = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\PowerPoint.Appl
 # 7) 작업 폴더, 하비 대화 설정, "하비" 바로가기 (결정 135·136·137: 대화는 터미널이 아니라 클로드 앱 Code 탭)
 #   - C:\HABI\.claude\settings.json 의 "agent": "hanabiz-helper" → 클로드 앱에서 C:\HABI 폴더로 연 대화는 처음부터 하비로 일한다(공식 문서: 프로젝트 기본 에이전트 설정)
 #   - 바로가기 = pythonw 상태알림.py --start : 하비 창을 켜고, 마지막 하비 대화(없으면 새 대화)를 클로드 앱에서 연다. 검은 창 없음
-New-Item -ItemType Directory -Force (Join-Path $work 'projects') | Out-Null
+New-Item -ItemType Directory -Force $HB['행사별작업'] | Out-Null
 $mdFile = Join-Path $work 'CLAUDE.md'
 if (-not (Test-Path $mdFile) -or (@($man.habiCfg) + @($legacyMan.habiCfg)) -contains $mdFile) {
     # 규칙은 하비 공통 규칙 한 곳에만 둔다(결정 140). 여기에는 가리키는 말만.
-    $md = "# 하비 작업 폴더`n`n이 폴더(C:\HABI)에서 연 클로드 대화는 하비(hanabiz-helper, 하나투어비즈니스 업무 도우미)로 일한다.`n규칙은 하비 공통 규칙(C:\HABI\.claude\agents\hanabiz-helper.md) 한 곳에만 있다. 이 파일에 규칙을 적지 않는다.`n`n이 파일은 하비 설치기가 만들었다. 지우기.bat이 지운다.`n"
-    [IO.File]::WriteAllText($mdFile, $md, (New-Object Text.UTF8Encoding $false)); $habiCfg += $mdFile
+    # 하비 폴더 표(결정 174~178): 지침의 {열쇠}가 가리키는 실제 경로. 업데이트가 폴더 정리 때 다시 쓴다
+    $md = @('# 하비 작업 폴더', '', "이 폴더($work)에서 연 클로드 대화는 하비(hanabiz-helper, 하나투어비즈니스 업무 도우미)로 일한다.", "규칙은 하비 공통 규칙($cl\agents\hanabiz-helper.md) 한 곳에만 있다. 이 파일에 규칙을 적지 않는다.", '이 파일은 하비 설치기·업데이트가 만들었다. 지우기.bat이 지운다.', '') + @(Format-HabiTable $HB)
+    $h = Get-Item -LiteralPath $mdFile -Force -ErrorAction SilentlyContinue; if ($h) { $h.Attributes = 'Normal' }   # 숨김 파일은 바로 덮어쓸 수 없다
+    [IO.File]::WriteAllLines($mdFile, [string[]]$md, (New-Object Text.UTF8Encoding $false)); $habiCfg += $mdFile
 }
 $lnk = Join-Path $desktop '하비.lnk'; $launcher = $null
 foreach ($old in @($man.shortcut, $man.launcher)) { if ($old -and $old -ne $lnk -and (Test-Path $old)) { Remove-Item $old -Force; Log "예전 바로가기 지움: $old" } }   # v10까지의 터미널용 '하비 열기.bat'·'하나비즈 도우미'
-$usage = Join-Path $work '사용법.md'
-Copy-Item (Join-Path (Split-Path $here -Parent) '사용법.md') $usage -Force -ErrorAction SilentlyContinue
+$usage = $HB['사용법']   # {열쇠}를 실제 경로로 바꿔 넣는다
+$us = Join-Path (Split-Path $here -Parent) '사용법.md'; if (Test-Path -LiteralPath $us) { [IO.File]::WriteAllText($usage, (Expand-HabiText (Get-Content -LiteralPath $us -Raw -Encoding UTF8) $HB), (New-Object Text.UTF8Encoding $false)) }
 $pyw = if ($py) { Join-Path (Split-Path $py -Parent) 'pythonw.exe' }
 if (-not ($pyw -and (Test-Path $pyw))) { $lnk = $null; $warn += "파이썬이 없어 바탕화면 '하비'를 만들지 않았습니다. 클로드 앱에서 C:\HABI 폴더로 새 대화를 열면 하비로 일합니다." }
 # 바탕화면 '하비'·시작 메뉴 '하비' 폴더는 설치 기록을 쓴 뒤 바로가기.ps1이 만든다(결정 161, 업데이트도 같은 파일을 씀)
@@ -237,7 +248,7 @@ if ($startupLnk) {
 
 # 8) 설치 기록
 $rec = [ordered]@{ version = $version; installed = (Get-Date -Format 'yyyy-MM-dd HH:mm'); agents = @(Get-ChildItem (Join-Path $here 'agents') -Filter *.md | ForEach-Object Name)
-    skills = $skillsMine; fonts = $fontsMine; fontReg = $fontReg; fontDir = $fontDir; launcher = $launcher; shortcut = $lnk; habiCfg = $habiCfg; usage = $usage; python = $py; habi = $work; prog = $prog; claude = $cl; hooks = $(if ($hooksDone) { $settings } else { $null }); task = $(if ($TestMode) { $null } else { $taskName }); desktop = $desktop; links = @(@($man.links) + @($startupLnk) | Where-Object { $_ } | Select-Object -Unique); logos = $logoDir; images = $imgDir }
+    skills = $skillsMine; fonts = $fontsMine; fontReg = $fontReg; fontDir = $fontDir; launcher = $launcher; shortcut = $lnk; habiCfg = $habiCfg; usage = $usage; python = $py; habi = $work; prog = $prog; claude = $cl; hooks = $(if ($hooksDone) { $settings } else { $null }); task = $(if ($TestMode) { $null } else { $taskName }); desktop = $desktop; links = @(@($man.links) + @($startupLnk) | Where-Object { $_ } | Select-Object -Unique); logos = $logoDir; images = $imgDir; 경로 = [pscustomobject](Get-HabiRel).옮길것 }
 [IO.File]::WriteAllText($manPath, ($rec | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 # 바로가기(결정 161·162): 바탕화면 '하비' 하나 + 시작 메뉴 '하비' 폴더. 예전 판의 바탕화면 바로가기 2개는 하비 것만 지움. 기록(links 등)도 이 파일이 고친다
 try { foreach ($m in @(& (Join-Path $prog '하비창\바로가기.ps1') -HabiRoot $work -ClaudeDir $cl)) { if ($m -like '`[확인`]*') { $warn += $m.Substring(4).Trim() } else { $ok += $m }; Log $m } }
@@ -245,7 +256,9 @@ catch { $warn += "바로가기를 만들지 못했습니다: $($_.Exception.Mess
 
 # 단계별 결과를 쉬운 말로 남긴다(위험분석 1). 하비 첫 인사가 [확인] 줄을 알려 준다(규칙 R24). 개인정보 없음
 $res = @("하비 설치 결과 (판 $version, $(Get-Date -Format 'yyyy-MM-dd HH:mm'))") + @($ok | ForEach-Object { "[완료] $_" }) + @($warn | ForEach-Object { "[확인] $_" })
-[IO.File]::WriteAllLines((Join-Path $work '설치결과.txt'), $res, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines($HB['설치결과'], $res, (New-Object Text.UTF8Encoding $true))
+# 맨 위 고정 파일은 숨김만(결정 175): .claude·.codex·CLAUDE.md·AGENTS.md는 클로드·코덱스가 이 자리에서 읽어야 해서 옮기지 않는다
+foreach ($n in '.claude', '.codex', 'CLAUDE.md', 'AGENTS.md') { $p = Join-Path $work $n; if (Test-Path -LiteralPath $p) { $i = Get-Item -LiteralPath $p -Force; $i.Attributes = $i.Attributes -bor [IO.FileAttributes]::Hidden } }
 Write-Host ''
 foreach ($m in $ok) { Say "  [완료] $m" Green }
 foreach ($m in $warn) { Say "  [확인] $m" Yellow }

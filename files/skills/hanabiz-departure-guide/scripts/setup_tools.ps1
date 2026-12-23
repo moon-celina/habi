@@ -3,7 +3,7 @@
 #   setup_tools.ps1 -Install Git        하나만 설치(Git / Node / Python / Claude). winget → 안 되면 공식 홈페이지 설치 파일
 #                                       Claude는 공식 설치 명령(irm https://claude.ai/install.ps1 | iex, code.claude.com/docs/en/setup) → 안 되면 winget Anthropic.ClaudeCode.
 #                                       로그인은 사용자가 클로드 앱과 같은 계정으로 한다(이 도구는 계정 정보를 넣지 않음)
-#   setup_tools.ps1 -Finish             버전을 다시 보고 표를 보여 주고 C:\HABI\설치확인.txt에 적는다(다음부터 다시 묻지 않게)
+#   setup_tools.ps1 -Finish             버전을 다시 보고 표를 보여 주고 {설치확인}에 적는다(다음부터 다시 묻지 않게)
 # 하비가 한 단계씩 부르고, 단계가 끝날 때마다 사용자에게 짧게 알린다.
 # 시험할 때만 환경 변수 HABI_HOME으로 C:\HABI 대신 다른 폴더를 쓴다.
 param([switch]$Check, [ValidateSet('Git', 'Node', 'Python', 'Claude')][string]$Install, [switch]$Finish)
@@ -11,7 +11,10 @@ param([switch]$Check, [ValidateSet('Git', 'Node', 'Python', 'Claude')][string]$I
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$habi = if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }
+# 하비 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178). 스킬 폴더가 연결(정션)이면 실제 자리로 따라가 하비경로.ps1을 찾는다
+$sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType) { $sk = Get-Item -LiteralPath @($sk.Target)[0] -Force }
+$hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths
 $tools = [ordered]@{
     Git    = @{ Show = 'Git';          Cmd = 'git';    Arg = '--version'; Id = 'Git.Git';              Ok = '^git version' }
     Node   = @{ Show = 'Node.js';      Cmd = 'node';   Arg = '-v';        Id = 'OpenJS.NodeJS.LTS';    Ok = '^v\d+' }
@@ -107,9 +110,9 @@ if ($Install) {
 if ($Finish) {
     $st = @(Get-Status)
     $lines = @('| 프로그램 | 버전 | 성공·실패 |', '|---|---|---|') + @($st | ForEach-Object { "| $($_.프로그램) | $($_.버전) | $($_.결과) |" })
-    New-Item -ItemType Directory -Force (Join-Path $habi 'projects') | Out-Null
+    New-Item -ItemType Directory -Force $HB['행사별작업'], (Split-Path $HB['설치확인']) | Out-Null
     $note = @("# 하비 처음 실행 도구 확인 ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))", '이 파일이 있으면 하비가 처음 실행 설치를 다시 하지 않습니다. 다시 하려면 이 파일을 지우거나 하비에게 "도구 다시 설치해 줘"라고 하세요.', '') + $lines
-    [IO.File]::WriteAllLines((Join-Path $habi '설치확인.txt'), [string[]]$note, (New-Object Text.UTF8Encoding $true))
+    [IO.File]::WriteAllLines($HB['설치확인'], [string[]]$note, (New-Object Text.UTF8Encoding $true))
     $lines | ForEach-Object { Write-Host $_ }
     if (@($st | Where-Object 재시작).Count) { Write-Host "새로 깐 프로그램($((@($st | Where-Object 재시작) | ForEach-Object 프로그램) -join ', '))은 클로드 앱을 껐다 켜야 보입니다." }
     if (@($st | Where-Object { $_.결과 -eq '실패' }).Count) { exit 1 }
