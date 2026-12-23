@@ -61,6 +61,7 @@ if ($man.task -and -not $TestMode) {
     }
 }
 foreach ($l in @($man.links)) { if ($l -and (Test-Path -LiteralPath $l)) { Remove-Item -LiteralPath $l -Force; Say "지움: $l" } }
+if ($man.PSObject.Properties['startMenu'] -and $man.startMenu -and (Test-Path -LiteralPath $man.startMenu) -and -not @(Get-ChildItem -LiteralPath $man.startMenu -Force).Count) { Remove-Item -LiteralPath $man.startMenu -Force; Say "지움: $($man.startMenu)" }   # 시작 메뉴 '하비' 폴더(비었을 때만)
 # 하비 프로그램 파일(결정 128)과 직전 판·업데이트 중 남은 폴더. projects·로고 밖 사용자 것은 건드리지 않는다
 if ($man.prog) { foreach ($d in @($man.prog) + @('_이전판', '_새', '_맞바꿈' | ForEach-Object { "$($man.prog)$_" }) + @(Join-Path (Split-Path $man.prog) '업데이트_임시')) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Say "지움: $d" } } }
 if (-not $TestMode) { Add-Type -Namespace Hb -Name Font -MemberDefinition '[DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern int RemoveFontResourceW(string f);' }

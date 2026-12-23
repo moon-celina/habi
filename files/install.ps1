@@ -205,25 +205,13 @@ foreach ($old in @($man.shortcut, $man.launcher)) { if ($old -and $old -ne $lnk 
 $usage = Join-Path $work '사용법.md'
 Copy-Item (Join-Path (Split-Path $here -Parent) '사용법.md') $usage -Force -ErrorAction SilentlyContinue
 $pyw = if ($py) { Join-Path (Split-Path $py -Parent) 'pythonw.exe' }
-if ($pyw -and (Test-Path $pyw)) {
-    New-Item -ItemType Directory -Force $desktop | Out-Null
-    try {
-        $sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($lnk)
-        $s.TargetPath = $pyw; $s.Arguments = "`"$(Join-Path $prog '상태알림.py')`" --start"; $s.WorkingDirectory = $work
-        $s.Description = '하비 (하나비즈 업무 도우미)'; $s.IconLocation = (Join-Path $prog '하비창\하비.ico'); $s.Save()
-        $ok += "바로가기: 바탕화면 '하비' (하비 창 + 클로드 앱 하비 대화)"
-    } catch { $warn += "바탕화면 바로가기를 만들지 못했습니다." }
-} else {
-    if (Test-Path $lnk) { Remove-Item $lnk -Force }
-    $lnk = $null
-    $warn += "파이썬이 없어 바탕화면 '하비'를 만들지 않았습니다. 클로드 앱에서 C:\HABI 폴더로 새 대화를 열면 하비로 일합니다."
-}
+if (-not ($pyw -and (Test-Path $pyw))) { $lnk = $null; $warn += "파이썬이 없어 바탕화면 '하비'를 만들지 않았습니다. 클로드 앱에서 C:\HABI 폴더로 새 대화를 열면 하비로 일합니다." }
+# 바탕화면 '하비'·시작 메뉴 '하비' 폴더는 설치 기록을 쓴 뒤 바로가기.ps1이 만든다(결정 161, 업데이트도 같은 파일을 씀)
 
 # 7b) 자동 업데이트(결정 96, 위험분석 3·14): 작업 스케줄러 '하비 업데이트' = 로그인 때 + 매일 12:30, 놓친 실행은 켜지면 바로, 네트워크 있을 때만, 배터리에서도.
 #   관리자 권한 없이 내 계정으로만. 로그인 트리거가 막히면 매일만 등록하고 로그인 때는 '시작프로그램' 바로가기로.
-#   바탕화면: '하비 지금 업데이트'(누르면 바로 받고 결과 창), '하비 점검'(문제 생겼을 때 대표에게 보낼 파일 만들기, 위험분석 28)
+#   '하비 지금 업데이트'·'하비 점검'은 바탕화면이 아니라 시작 메뉴 '하비' 폴더와 하비 창 우클릭 메뉴에(결정 161)
 $taskName = '하비 업데이트'; $upd = Join-Path $prog 'update.ps1'; $startupLnk = $null
-$updLnk = Join-Path $desktop '하비 지금 업데이트.lnk'; $chkLnk = Join-Path $desktop '하비 점검.lnk'
 $psArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$upd`""
 $taskPlan = "작업 이름 '$taskName' · 실행 powershell.exe $psArgs · 때: 로그인 + 매일 12:30 · 놓치면 켜진 뒤 바로 · 네트워크 있을 때만"
 if ($TestMode) { Log "시험 모드: 작업 스케줄러에 등록하지 않음. 등록할 내용: $taskPlan"; $ok += '자동 업데이트: (시험 모드라 작업 스케줄러 등록은 건너뜀)' }
@@ -237,25 +225,23 @@ else {
             Register-ScheduledTask -TaskName $taskName -Action $act -Trigger $daily -Settings $set -Description '하비(하나비즈 도우미) 새 판 받기' -Force -ErrorAction Stop | Out-Null
             $startupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) '하비 업데이트.lnk'
             $ok += '자동 업데이트: 매일 12:30(작업 스케줄러) + 로그인 때(시작프로그램)'
-        } catch { $taskName = $null; $warn += "자동 업데이트를 작업 스케줄러에 넣지 못했습니다(관리자 필요 또는 보안 프로그램). 바탕화면 '하비 지금 업데이트'로 받을 수 있습니다." }
+        } catch { $taskName = $null; $warn += "자동 업데이트를 작업 스케줄러에 넣지 못했습니다(관리자 필요 또는 보안 프로그램). 시작 메뉴 '하비' 폴더의 '하비 지금 업데이트'로 받을 수 있습니다." }
     }
 }
-try {
-    $sh = New-Object -ComObject WScript.Shell
-    $lnks = @(@($updLnk, $upd, '-Show', '하비 새 판 받기'), @($chkLnk, (Join-Path $prog '점검모으기.ps1'), '', '하비 점검 파일 만들기(대표에게 보낼 것)'))
-    if ($startupLnk) { $lnks += , @($startupLnk, $upd, '', '하비 새 판 받기') }
-    foreach ($l in $lnks) {
-        New-Item -ItemType Directory -Force (Split-Path $l[0]) | Out-Null
-        $s = $sh.CreateShortcut($l[0]); $s.TargetPath = 'powershell.exe'; $s.WorkingDirectory = $work; $s.IconLocation = (Join-Path $prog '하비창\하비.ico')
-        $s.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($l[1])`" $($l[2])".TrimEnd(); $s.Description = $l[3]; $s.WindowStyle = 7; $s.Save()
-    }
-    $ok += "바로가기: 바탕화면 '하비 지금 업데이트'·'하비 점검'"
-} catch { $warn += "바탕화면 '하비 지금 업데이트'·'하비 점검'을 만들지 못했습니다." }
+if ($startupLnk) {
+    try {
+        $sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($startupLnk); $s.TargetPath = 'powershell.exe'; $s.WorkingDirectory = $work; $s.IconLocation = (Join-Path $prog '하비창\하비.ico')
+        $s.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$upd`""; $s.Description = '하비 새 판 받기'; $s.WindowStyle = 7; $s.Save()
+    } catch { $warn += '시작프로그램 업데이트 바로가기를 만들지 못했습니다.'; $startupLnk = $null }
+}
 
 # 8) 설치 기록
 $rec = [ordered]@{ version = $version; installed = (Get-Date -Format 'yyyy-MM-dd HH:mm'); agents = @(Get-ChildItem (Join-Path $here 'agents') -Filter *.md | ForEach-Object Name)
-    skills = $skillsMine; fonts = $fontsMine; fontReg = $fontReg; fontDir = $fontDir; launcher = $launcher; shortcut = $lnk; habiCfg = $habiCfg; usage = $usage; python = $py; habi = $work; prog = $prog; claude = $cl; hooks = $(if ($hooksDone) { $settings } else { $null }); task = $(if ($TestMode) { $null } else { $taskName }); links = @($updLnk, $chkLnk, $startupLnk | Where-Object { $_ }); logos = $logoDir; images = $imgDir }
+    skills = $skillsMine; fonts = $fontsMine; fontReg = $fontReg; fontDir = $fontDir; launcher = $launcher; shortcut = $lnk; habiCfg = $habiCfg; usage = $usage; python = $py; habi = $work; prog = $prog; claude = $cl; hooks = $(if ($hooksDone) { $settings } else { $null }); task = $(if ($TestMode) { $null } else { $taskName }); desktop = $desktop; links = @(@($man.links) + @($startupLnk) | Where-Object { $_ } | Select-Object -Unique); logos = $logoDir; images = $imgDir }
 [IO.File]::WriteAllText($manPath, ($rec | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+# 바로가기(결정 161·162): 바탕화면 '하비' 하나 + 시작 메뉴 '하비' 폴더. 예전 판의 바탕화면 바로가기 2개는 하비 것만 지움. 기록(links 등)도 이 파일이 고친다
+try { foreach ($m in @(& (Join-Path $prog '하비창\바로가기.ps1') -HabiRoot $work -ClaudeDir $cl)) { if ($m -like '`[확인`]*') { $warn += $m.Substring(4).Trim() } else { $ok += $m }; Log $m } }
+catch { $warn += "바로가기를 만들지 못했습니다: $($_.Exception.Message)" }
 
 # 단계별 결과를 쉬운 말로 남긴다(위험분석 1). 하비 첫 인사가 [확인] 줄을 알려 준다(규칙 R24). 개인정보 없음
 $res = @("하비 설치 결과 (판 $version, $(Get-Date -Format 'yyyy-MM-dd HH:mm'))") + @($ok | ForEach-Object { "[완료] $_" }) + @($warn | ForEach-Object { "[확인] $_" })

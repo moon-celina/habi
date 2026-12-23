@@ -1,0 +1,67 @@
+﻿# 하비 바로가기 맞추기 (결정 161·162). install.ps1이 설치 끝에, update.ps1이 새 판마다 부른다.
+#  - 바탕화면: '하비' 하나만. 예전 판이 만든 '하비 지금 업데이트'·'하비 점검'은 하비가 만든 것(대상이 이 프로그램 폴더)만 지운다.
+#  - 시작 메뉴: '하비' 폴더에 하비 / 하비 지금 업데이트 / 하비 점검.
+#  - 판이 바뀔 때마다 바로가기를 새로 만들어 새 아이콘이 보이게 하고, 실제 바탕화면이면 아이콘 캐시를 새로 고친다(ie4uinit -show, 탐색기는 끄지 않음).
+#  - 설치 기록(hanabiz_install.json)의 shortcut·startMenu·links·shortcutVersion을 고친다. 한 일은 한 줄씩 출력(호출한 쪽이 기록에 남김).
+param([string]$HabiRoot, [string]$ClaudeDir)
+$ErrorActionPreference = 'Stop'
+$work = if ($HabiRoot) { $HabiRoot } elseif ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }
+$prog = Join-Path $work '프로그램'
+$cl = if ($ClaudeDir) { $ClaudeDir } else { Join-Path $work '.claude' }
+$manPath = Join-Path $cl 'hanabiz_install.json'
+if (-not (Test-Path $manPath)) { '바로가기: 설치 기록이 없어 건너뜀'; exit 0 }
+$man = Get-Content $manPath -Raw -Encoding UTF8 | ConvertFrom-Json
+function Set-Key($k, $v) { if ($man.PSObject.Properties[$k]) { $man.$k = $v } else { $man | Add-Member -NotePropertyName $k -NotePropertyValue $v } }
+
+# 실제 바탕화면·시작 메뉴는 레지스트리(펼친 경로)로 본다. GetFolderPath는 USERPROFILE 같은 환경 변수를 따라가서 시험(가짜 사용자 폴더)과 구별이 안 됨
+$sf = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders' -ErrorAction SilentlyContinue
+$realDesktop = if ($sf.Desktop) { $sf.Desktop } else { [Environment]::GetFolderPath('Desktop') }
+$desktop = if ($man.PSObject.Properties['desktop'] -and $man.desktop) { $man.desktop } elseif ($man.shortcut) { Split-Path $man.shortcut } else { $realDesktop }
+$isReal = [IO.Path]::GetFullPath($desktop).TrimEnd('\') -eq [IO.Path]::GetFullPath($realDesktop).TrimEnd('\')
+$programs = if ($isReal -and $sf.Programs) { $sf.Programs } else { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }   # 시험(가짜 사용자 폴더)은 가짜 쪽에
+$menuDir = Join-Path $programs '하비'
+$icon = Join-Path $prog '하비창\하비.ico'
+$pyw = if ($man.python) { Join-Path (Split-Path $man.python -Parent) 'pythonw.exe' }
+$sh = New-Object -ComObject WScript.Shell
+$out = @()
+
+# 1) 예전 판이 바탕화면에 만든 바로가기 2개: 하비가 만든 것(이 프로그램 폴더의 파일을 부르는 것)만 지운다
+foreach ($n in '하비 지금 업데이트.lnk', '하비 점검.lnk') {
+    $p = Join-Path $desktop $n
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $args0 = $sh.CreateShortcut($p).Arguments
+    if ($args0 -and $args0.Contains($prog)) { Remove-Item -LiteralPath $p -Force; $out += "바탕화면 옛 바로가기 지움: $n" }
+    else { $out += "[확인] 바탕화면 '$n'은 하비가 만든 것이 아니라 그대로 둠" }
+}
+
+# 2) 바로가기 새로 만들기(있으면 지우고 다시: 윈도우가 옛 아이콘을 붙들고 있지 않게)
+function New-Link($path, $target, $arguments, $desc, [int]$style = 1) {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    $s = $sh.CreateShortcut($path); $s.TargetPath = $target; $s.Arguments = $arguments; $s.WorkingDirectory = $work
+    $s.IconLocation = "$icon,0"; $s.Description = $desc; $s.WindowStyle = $style; $s.Save(); $path
+}
+$links = @()
+$habiArgs = "`"$(Join-Path $prog '상태알림.py')`" --start"
+$updArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $prog 'update.ps1')`" -Show"
+$chkArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $prog '점검모으기.ps1')`""
+$shortcut = $null
+if ($pyw -and (Test-Path $pyw)) {
+    $shortcut = New-Link (Join-Path $desktop '하비.lnk') $pyw $habiArgs '하비 (하나비즈 업무 도우미)'
+    $links += New-Link (Join-Path $menuDir '하비.lnk') $pyw $habiArgs '하비 (하나비즈 업무 도우미)'
+} else { $out += "[확인] 파이썬이 없어 '하비' 바로가기를 만들지 않음" }
+$links += New-Link (Join-Path $menuDir '하비 지금 업데이트.lnk') 'powershell.exe' $updArgs '하비 새 판 받기' 7
+$links += New-Link (Join-Path $menuDir '하비 점검.lnk') 'powershell.exe' $chkArgs '하비 점검 파일 만들기(대표에게 보낼 것)' 7
+$out += "바로가기: 바탕화면 '하비', 시작 메뉴 '하비' 폴더(3개)"
+
+# 3) 아이콘 캐시 새로 고침: 실제 바탕화면일 때만, 윈도우 기본 도구로(탐색기를 끄지 않음)
+if ($isReal) {
+    try { Start-Process "$env:SystemRoot\System32\ie4uinit.exe" -ArgumentList '-show' -WindowStyle Hidden -Wait -ErrorAction Stop; $out += '아이콘 새로 고침' } catch { $out += "[확인] 아이콘 새로 고침 못 함: $($_.Exception.Message)" }
+}
+
+# 4) 설치 기록: 시작프로그램 같은 다른 바로가기는 그대로, 이번에 지운·만든 것만 바꾼다
+$keep = @($man.links | Where-Object { $_ -and $_ -notlike (Join-Path $menuDir '*') -and (Split-Path $_ -Leaf) -notin '하비 지금 업데이트.lnk', '하비 점검.lnk' })
+Set-Key 'links' @($keep + $links); Set-Key 'shortcut' $shortcut; Set-Key 'desktop' $desktop; Set-Key 'startMenu' $menuDir
+Set-Key 'shortcutVersion' ((Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim())
+[IO.File]::WriteAllText($manPath, ($man | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+$out
