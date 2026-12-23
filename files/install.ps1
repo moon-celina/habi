@@ -230,7 +230,7 @@ else {
 }
 if ($startupLnk) {
     try {
-        $sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($startupLnk); $s.TargetPath = 'powershell.exe'; $s.WorkingDirectory = $work; $s.IconLocation = (Join-Path $prog '하비창\하비.ico')
+        $sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($startupLnk); $s.TargetPath = 'powershell.exe'; $s.WorkingDirectory = $work; $s.IconLocation = (@(Get-ChildItem (Join-Path $prog '하비창') -Filter '하비_v*.ico' | ForEach-Object FullName) + (Join-Path $prog '하비창\하비.ico'))[0]   # 바로가기.ps1이 다시 맞춤
         $s.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$upd`""; $s.Description = '하비 새 판 받기'; $s.WindowStyle = 7; $s.Save()
     } catch { $warn += '시작프로그램 업데이트 바로가기를 만들지 못했습니다.'; $startupLnk = $null }
 }

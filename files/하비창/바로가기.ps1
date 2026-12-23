@@ -1,7 +1,8 @@
 ﻿# 하비 바로가기 맞추기 (결정 161·162). install.ps1이 설치 끝에, update.ps1이 새 판마다 부른다.
 #  - 바탕화면: '하비' 하나만. 예전 판이 만든 '하비 지금 업데이트'·'하비 점검'은 하비가 만든 것(대상이 이 프로그램 폴더)만 지운다.
 #  - 시작 메뉴: '하비' 폴더에 하비 / 하비 지금 업데이트 / 하비 점검.
-#  - 판이 바뀔 때마다 바로가기를 새로 만들어 새 아이콘이 보이게 하고, 실제 바탕화면이면 아이콘 캐시를 새로 고친다(ie4uinit -show, 탐색기는 끄지 않음).
+#  - 아이콘은 하비창\하비_v<그림 번호>.ico(가장 큰 번호). 윈도우는 아이콘을 파일 경로로 기억하므로 그림이 바뀌면 파일 이름을 바꾼다(결정 162, 판 16).
+#    바로가기는 지우고 다시 만들지 않고 그 자리에서 고쳐 저장한다(같은 이름으로 곧바로 다시 만들면 윈도우가 옛 파일로 여김). 실제 바탕화면이면 아이콘 캐시를 새로 고친다(ie4uinit -show, 탐색기는 끄지 않음).
 #  - 설치 기록(hanabiz_install.json)의 shortcut·startMenu·links·shortcutVersion을 고친다. 한 일은 한 줄씩 출력(호출한 쪽이 기록에 남김).
 param([string]$HabiRoot, [string]$ClaudeDir)
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,8 @@ $desktop = if ($man.PSObject.Properties['desktop'] -and $man.desktop) { $man.des
 $isReal = [IO.Path]::GetFullPath($desktop).TrimEnd('\') -eq [IO.Path]::GetFullPath($realDesktop).TrimEnd('\')
 $programs = if ($isReal -and $sf.Programs) { $sf.Programs } else { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }   # 시험(가짜 사용자 폴더)은 가짜 쪽에
 $menuDir = Join-Path $programs '하비'
-$icon = Join-Path $prog '하비창\하비.ico'
+$icoFile = Get-ChildItem (Join-Path $prog '하비창') -Filter '하비_v*.ico' | Sort-Object { [int]($_.BaseName -replace '\D', '') } | Select-Object -Last 1
+$icon = if ($icoFile) { $icoFile.FullName } else { Join-Path $prog '하비창\하비.ico' }
 $pyw = if ($man.python) { Join-Path (Split-Path $man.python -Parent) 'pythonw.exe' }
 $sh = New-Object -ComObject WScript.Shell
 $out = @()
@@ -34,10 +36,9 @@ foreach ($n in '하비 지금 업데이트.lnk', '하비 점검.lnk') {
     else { $out += "[확인] 바탕화면 '$n'은 하비가 만든 것이 아니라 그대로 둠" }
 }
 
-# 2) 바로가기 새로 만들기(있으면 지우고 다시: 윈도우가 옛 아이콘을 붙들고 있지 않게)
+# 2) 바로가기 만들기·고치기(있으면 그 파일을 열어 고쳐 저장)
 function New-Link($path, $target, $arguments, $desc, [int]$style = 1) {
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
     $s = $sh.CreateShortcut($path); $s.TargetPath = $target; $s.Arguments = $arguments; $s.WorkingDirectory = $work
     $s.IconLocation = "$icon,0"; $s.Description = $desc; $s.WindowStyle = $style; $s.Save(); $path
 }
@@ -53,6 +54,12 @@ if ($pyw -and (Test-Path $pyw)) {
 $links += New-Link (Join-Path $menuDir '하비 지금 업데이트.lnk') 'powershell.exe' $updArgs '하비 새 판 받기' 7
 $links += New-Link (Join-Path $menuDir '하비 점검.lnk') 'powershell.exe' $chkArgs '하비 점검 파일 만들기(대표에게 보낼 것)' 7
 $out += "바로가기: 바탕화면 '하비', 시작 메뉴 '하비' 폴더(3개)"
+
+# 2b) 그 밖에 하비가 만든 바로가기(시작프로그램의 '하비 업데이트' 등)도 아이콘 경로가 다르면 새 아이콘으로
+foreach ($l in @($man.links)) {
+    if (-not $l -or -not (Test-Path -LiteralPath $l) -or $l -in $links) { continue }
+    $s = $sh.CreateShortcut($l); if ($s.IconLocation -notlike "$icon*") { $s.IconLocation = "$icon,0"; $s.Save(); $out += "아이콘 경로 고침: $(Split-Path $l -Leaf)" }
+}
 
 # 3) 아이콘 캐시 새로 고침: 실제 바탕화면일 때만, 윈도우 기본 도구로(탐색기를 끄지 않음)
 if ($isReal) {
