@@ -1,0 +1,12 @@
+# 하비 업데이트 주소 (망치가 관리, 결정 91·96·152, 배포 위험분석 10·15·19).
+# 저장소: https://github.com/moon-celina/habi (공개, 가지 main = 모두, pilot = 시범). 주소가 막히면 업데이트는 '받지 못함'으로 기록만 하고 옛 판 그대로 둔다.
+# 이 파일은 묶음 안에 있어 새 판과 함께 바뀐다: 주소를 옮기면 옛 주소에 마지막으로 '새 주소가 적힌 판'을 올린다.
+# version·zip = 모두(main 가지), pilot_ = 시범 팀원 3명(설치하기_시범.bat, pilot 가지, 결정 153), 끝에 2 = 첫 주소가 막힐 때 둘째 주소(같은 묶음).
+version=https://raw.githubusercontent.com/moon-celina/habi/main/files/VERSION.txt
+zip=https://github.com/moon-celina/habi/archive/refs/heads/main.zip
+version2=https://cdn.jsdelivr.net/gh/moon-celina/habi@main/files/VERSION.txt
+zip2=https://codeload.github.com/moon-celina/habi/zip/refs/heads/main
+pilot_version=https://raw.githubusercontent.com/moon-celina/habi/pilot/files/VERSION.txt
+pilot_zip=https://github.com/moon-celina/habi/archive/refs/heads/pilot.zip
+pilot_version2=https://cdn.jsdelivr.net/gh/moon-celina/habi@pilot/files/VERSION.txt
+pilot_zip2=https://codeload.github.com/moon-celina/habi/zip/refs/heads/pilot

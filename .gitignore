@@ -1,0 +1,12 @@
+﻿로고/
+*.png.bak
+**/projects/
+**/기록/
+**/logs/
+*.log
+__pycache__/
+*.xlsx
+*.csv
+*.hwp
+~$*
+

@@ -1,0 +1,431 @@
+﻿# 출발전 안내문 PPT 만들기 (PowerPoint를 화면 없이 써서 템플릿을 채운다. 파이썬 필요 없음)
+#   만들기:   make_guide.ps1 -Spec "<내용.json>"
+#   템플릿 지도: make_guide.ps1 -Map            (템플릿을 바꿔 끼운 뒤 한 번. 지역별 페이지 지도도 같이 만든다)
+#   PNG만:    make_guide.ps1 -Png "<만든.pptx>"
+# 내용.json 모양은 SKILL.md "4단계" 참고.
+param([string]$Spec, [switch]$Map, [string]$Png, [string]$Template)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$skill = Split-Path $PSScriptRoot -Parent
+$defaultTemplate = Join-Path $skill 'template\안내문_템플릿.pptx'
+$regDir = Join-Path $skill 'template\지역별 페이지'   # 지역별 페이지(결정 106): <지역>.pptx + <지역>.json(자동으로 붙는 장·목차 글)
+$habi = if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }   # 작업 폴더(결정 127). 시험 때만 HABI_HOME으로 바꾼다
+$mapOnlyTemplate = $Map -and $Template   # -Map -Template <파일>: 그 파일 지도만 옆에 만든다
+if (-not $Template) { $Template = $defaultTemplate }
+# 기록은 결과 pptx 옆 기록\ 폴더에 남긴다(스킬 폴더에는 아무것도 만들지 않는다). 결과 폴더를 모를 때(-Map, 내용 파일 오류)는 C:\HABI\기록\
+$logDir = Join-Path $habi '기록'
+$specErr = $null
+if ($Png) { if (Test-Path $Png) { $Png = (Resolve-Path $Png).Path; $logDir = Join-Path (Split-Path $Png -Parent) '기록' } }   # 전체 경로로 바꿔야 PNG 폴더가 pptx 옆에 생긴다
+elseif ($Spec) {
+    try {
+        $specRaw = Get-Content $Spec -Raw -Encoding UTF8; $cfg = $specRaw | ConvertFrom-Json
+        if ($cfg.template) { $Template = $cfg.template }
+        $specDir = Split-Path (Resolve-Path $Spec).Path -Parent
+        $outPath = [Environment]::ExpandEnvironmentVariables($cfg.output)
+        if (-not [IO.Path]::IsPathRooted($outPath)) { $outPath = Join-Path $specDir $outPath }
+        $outPath = [IO.Path]::GetFullPath($outPath)
+        # 원본 지키기(결정 127): 사용자가 준 파일을 둔 원본\ 폴더 안에는 결과도 기록도 만들지 않는다
+        if ($outPath -match '\\원본(\\|$)') { $specErr = "원본 폴더에는 만들지 않습니다. output을 수정본\ 아래로 바꿔 주세요: $outPath" }
+        else { $logDir = Join-Path (Split-Path $outPath -Parent) '기록' }
+    } catch { $specErr = "내용 파일을 읽지 못했습니다: $Spec ($($_.Exception.Message))" }
+}
+New-Item -ItemType Directory -Force $logDir | Out-Null
+$logFile = Join-Path $logDir ("make_guide_{0}.log" -f (Get-Date -Format 'yyMMdd'))
+function Log($m) { $line = "$(Get-Date -Format 'HH:mm:ss') $m"; Write-Host $m; Add-Content $logFile $line -Encoding UTF8 }
+if ($Png -and -not (Test-Path $Png)) { Log "오류: PNG로 만들 파일이 없습니다: $Png"; exit 1 }
+if ($specErr) { Log "오류: $specErr"; exit 1 }
+# 글 넣기: **굵게** 표시가 있으면 표시를 빼고 그 부분만 굵게(나머지는 보통 굵기). 표시가 없으면 글만 바꾸고 템플릿 굵기 그대로
+# -Purple: 굵은 곳을 보라 #7030A0으로도(글 상자 강조, 결정 62·R49). 표(일정표 관광지 이름 R64)는 굵게만
+function Set-Rich($tr, [string]$s, [switch]$Purple) {
+    $s = $s -replace "`r?`n", "`r"
+    # 템플릿 줄이 '시각<탭>글'이고 두 부분 글꼴이 다르면(일정표: SemiBold / Medium) 새 글에도 그대로 둔다. 안 그러면 글 전체가 첫 글꼴(SemiBold)이 되어 굵은 관광지 이름이 안 보임(R64)
+    $headFont = $null; $p1 = $tr.Paragraphs(1)
+    if ($p1.Runs().Count -ge 2 -and $p1.Runs(1).Text.EndsWith("`t") -and $p1.Runs(1).Font.NameFarEast -ne $p1.Runs(2).Font.NameFarEast) { $headFont = $p1.Runs(1).Font.NameFarEast; $bodyFont = $p1.Runs(2).Font.NameFarEast }
+    if ($s -notmatch '\*\*') { $tr.Text = $s; if ($headFont) { Set-TabFonts $tr $headFont $bodyFont }; return }
+    $plain = New-Object Text.StringBuilder; $spans = @(); $bold = $false
+    foreach ($part in ($s -split '\*\*')) { if ($bold -and $part.Length) { $spans += , @(($plain.Length + 1), $part.Length) }; [void]$plain.Append($part); $bold = -not $bold }
+    $tr.Text = $plain.ToString(); $tr.Font.Bold = 0
+    if ($headFont) { Set-TabFonts $tr $headFont $bodyFont }
+    foreach ($sp in $spans) {
+        $f = $tr.Characters($sp[0], $sp[1]).Font; $f.Bold = -1; if ($Purple) { $f.Color.RGB = 0xA03070 }   # PowerPoint RGB는 BGR 순서: #7030A0
+        if ($f.NameFarEast -match '^Pretendard (Thin|ExtraLight|Light|Regular|Medium|SemiBold)$') { $f.Name = 'Pretendard Bold'; $f.NameFarEast = 'Pretendard Bold' }   # 굵기마다 글꼴 이름이 따로라 '굵게'만으로는 거의 안 굵어짐(템플릿 호텔 강조도 Pretendard Bold)
+    }
+}
+function Set-TabFonts($tr, $head, $body) {
+    $tr.Font.Name = $body; $tr.Font.NameFarEast = $body   # 한글은 NameFarEast 글꼴로 그려짐
+    for ($i = 1; $i -le $tr.Paragraphs().Count; $i++) { $pg = $tr.Paragraphs($i); $k = $pg.Text.IndexOf("`t"); if ($k -ge 0) { $f = $pg.Characters(1, $k + 1).Font; $f.Name = $head; $f.NameFarEast = $head } }
+}
+
+# PowerPoint 열기: 사용자가 이미 켜 둔 PowerPoint는 끄지 않는다. 이 스크립트가 띄운 것만 끈다.
+$before = @(Get-Process POWERPNT -ErrorAction SilentlyContinue | ForEach-Object Id)
+$app = $null
+for ($try = 1; -not $app; $try++) {   # PowerPoint가 막 켜지는 중이면 "Call was rejected"가 나니 5초씩 기다렸다 다시 연다(최대 1분)
+    try { $app = New-Object -ComObject PowerPoint.Application }
+    catch {
+        if ($try -lt 12 -and $_.Exception.Message -match '80010001|RPC_E_CALL_REJECTED') { Start-Sleep 5; continue }
+        # 80080005: 컴퓨터를 켜고 처음 열 때 PowerPoint가 늦게 떠서 실패하기도 한다. 반쯤 뜬 것을 정리하고 다시 연다
+        if ($try -lt 4 -and $_.Exception.Message -match '80080005|CO_E_SERVER_EXEC_FAILURE') { foreach ($id in @(Get-Process POWERPNT -ErrorAction SilentlyContinue | ForEach-Object Id | Where-Object { $_ -notin $before })) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; Start-Sleep 5; continue }
+        # 실패해도 이 스크립트가 띄운 PowerPoint는 남기지 않는다(남으면 다음 실행이 계속 거절당함)
+        foreach ($id in @(Get-Process POWERPNT -ErrorAction SilentlyContinue | ForEach-Object Id | Where-Object { $_ -notin $before })) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+        Log "오류: PowerPoint를 열 수 없습니다. PowerPoint가 설치되어 있는지 확인하세요. ($($_.Exception.Message))"; exit 2
+    }
+}
+$mine = @(Get-Process POWERPNT -ErrorAction SilentlyContinue | ForEach-Object Id | Where-Object { $_ -notin $before })
+function Close-PowerPoint { if ($mine.Count) { try { $app.Quit() } catch {}; Start-Sleep 1; foreach ($id in $mine) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+
+function Shape-Text($sh) {
+    if ($sh.HasTable) { $t = $sh.Table; $rows = for ($r = 1; $r -le $t.Rows.Count; $r++) { (@(for ($c = 1; $c -le $t.Columns.Count; $c++) { $t.Cell($r, $c).Shape.TextFrame.TextRange.Text }) -join ' | ') -replace "[`r`v]", ' / ' }; return "TABLE $($t.Rows.Count)x$($t.Columns.Count): " + ($rows -join ' // ') }
+    if ($sh.Type -eq 6) { return 'GROUP: ' + (@(foreach ($g in $sh.GroupItems) { if ($g.HasTextFrame -and $g.TextFrame.HasText) { $g.TextFrame.TextRange.Text } }) -join ' ; ') -replace "[`r`v]", ' / ' }
+    if ($sh.HasTextFrame -and $sh.TextFrame.HasText) { return $sh.TextFrame.TextRange.Text -replace "[`r`v]", ' / ' }
+    if ($sh.Type -eq 14 -and $sh.PlaceholderFormat.ContainedType -eq 1 -and $sh.PlaceholderFormat.Type -eq 18) { return '(사진 빈칸)' }
+    ''
+}
+
+function Export-Png($pres, $dir) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $files = foreach ($s in $pres.Slides) { $f = Join-Path $dir ('{0:D2}.png' -f $s.SlideIndex); $s.Export($f, 'PNG', 1240, 1754); $f }
+    # 모아보기: 15쪽씩 한 장(모아보기_01-15.png, 16-30 …). 끝에 8쪽 미만이 남으면 앞 장에 붙인다(52쪽 → 01-15, 16-30, 31-52)
+    Add-Type -AssemblyName System.Drawing
+    $files = @($files); $n = $files.Count; $starts = @(for ($a = 0; $a -lt $n; $a += 15) { $a })
+    if ($starts.Count -gt 1 -and $n - $starts[-1] -lt 8) { $starts = $starts[0..($starts.Count - 2)] }
+    $font = New-Object Drawing.Font 'Malgun Gothic', 12; $cols = 5; $tw = 300; $th = 424; $sheets = @()
+    for ($k = 0; $k -lt $starts.Count; $k++) {
+        $a = $starts[$k]; $b = if ($k + 1 -lt $starts.Count) { $starts[$k + 1] - 1 } else { $n - 1 }
+        $rowsN = [Math]::Ceiling(($b - $a + 1) / $cols)
+        $bmp = New-Object Drawing.Bitmap ($cols * ($tw + 10) + 10), ($rowsN * ($th + 30) + 10)
+        $g = [Drawing.Graphics]::FromImage($bmp); $g.Clear([Drawing.Color]::FromArgb(230, 230, 230)); $g.InterpolationMode = 'HighQualityBicubic'
+        for ($i = $a; $i -le $b; $i++) {
+            $x = 10 + (($i - $a) % $cols) * ($tw + 10); $y = 10 + [Math]::Floor(($i - $a) / $cols) * ($th + 30)
+            $im = [Drawing.Image]::FromFile($files[$i]); $g.DrawImage($im, $x, $y + 20, $tw, $th); $im.Dispose()
+            $g.DrawString(('{0}쪽' -f ($i + 1)), $font, [Drawing.Brushes]::Black, $x, $y)
+        }
+        $name = '모아보기_{0:D2}-{1:D2}.png' -f ($a + 1), ($b + 1); $sheets += $name
+        $bmp.Save((Join-Path $dir $name), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
+    }
+    Log "PNG ${n}장 + $($sheets -join ', ') -> $dir"
+}
+
+# 자기 점검: "[ X 휴대 ]"처럼 [ 다음에 빈칸이 있는 것은 디자인 표시라 자리표시로 보지 않는다
+# 자기 점검: 남은 자리표시·지울 표시·9pt 미만 글자·넘친 글·빈 사진 칸
+function Check-Deck($pres) {
+    $issues = New-Object Collections.ArrayList
+    $H = $pres.PageSetup.SlideHeight
+    foreach ($s in $pres.Slides) {
+        $no = $s.SlideIndex
+        $list = New-Object Collections.ArrayList
+        foreach ($sh in $s.Shapes) { if ($sh.Type -eq 6) { foreach ($g in $sh.GroupItems) { [void]$list.Add($g) } } else { [void]$list.Add($sh) } }
+        # 바탕(레이아웃·마스터)에 찍힌 글도 쪽에 보인다. 자리표시 틀(14)은 안 보이니 뺀다
+        foreach ($b in @($s.CustomLayout, $pres.SlideMaster)) { foreach ($sh in $b.Shapes) { if ($sh.Type -ne 14 -and $sh.HasTextFrame -and $sh.TextFrame.HasText -and $sh.TextFrame.TextRange.Text -match '\[(?! )[^\]]{1,90}\]|\{\{[^}]{1,40}\}\}') { [void]$issues.Add("${no}쪽 바탕: 자리표시가 남음 '$($Matches[0])' ($($sh.Name)) → 내용.json master로 채우기") } } }
+        foreach ($sh in $list) {
+            if ($sh.Name -match '쓸 때 지우기|확인 필요 표시') { [void]$issues.Add("${no}쪽: 지워야 할 표시가 남음 ($($sh.Name))"); continue }
+            if ($sh.Type -eq 14 -and $sh.PlaceholderFormat.Type -eq 18 -and $sh.PlaceholderFormat.ContainedType -ne 13) { [void]$issues.Add("${no}쪽: 사진 빈칸 ($($sh.Name))"); continue }
+            $ranges = @()
+            if ($sh.HasTable) { $t = $sh.Table; for ($r = 1; $r -le $t.Rows.Count; $r++) { for ($c = 1; $c -le $t.Columns.Count; $c++) { $ranges += $t.Cell($r, $c).Shape.TextFrame.TextRange } } }
+            elseif ($sh.HasTextFrame -and $sh.TextFrame.HasText) { $ranges += $sh.TextFrame.TextRange }
+            foreach ($tr in $ranges) {
+                $txt = $tr.Text
+                if ($txt -match '\[(?! )[^\]]{1,90}\]|\{\{[^}]{1,40}\}\}') { [void]$issues.Add("${no}쪽: 자리표시가 남음 '$($Matches[0])' ($($sh.Name))") }
+                if ($sh.Name -like '관광지*' -and $txt -match '\d\s*일차|\d{1,2}:\d{2}') { [void]$issues.Add("${no}쪽: 관광지 장에 방문 일자·시각 '$($Matches[0])' ($($sh.Name)) → 넣지 않는다(대표 결정 19)") }
+                if ($txt -match '출발 전 공식 확인|확인 필요') { [void]$issues.Add("${no}쪽: '확인' 문구가 남음 ($($sh.Name))") }
+                if ($txt -match '^\s*(사진|지도|그림|QR) 자리') { [void]$issues.Add("${no}쪽: 사진 칸이 비어 있음 ($($sh.Name)) → 사진을 넣거나, 끝까지 없으면 사용자가 직접 넣을 칸으로 알리기") }
+                if ($sh.Name -ne '쪽번호' -and $sh.Name -notlike '목차_*' -and $txt -match '\d+\s*쪽') { [void]$issues.Add("${no}쪽: 본문에 쪽 번호 '$($Matches[0])' ($($sh.Name)) → 쪽 번호 대신 장 이름으로 (대표 결정 112)") }
+                foreach ($run in $tr.Runs()) { if ($sh.Name -like '*_STEP') { break }; if ($run.Text.Trim() -and $run.Font.Size -lt 9) { [void]$issues.Add("${no}쪽: 9pt보다 작은 글자 $($run.Font.Size)pt '$($run.Text.Trim())' ($($sh.Name))"); break } }
+            }
+            if (-not $sh.HasTable -and $sh.HasTextFrame -and $sh.TextFrame.HasText -and $sh.TextFrame2.AutoSize -eq 0) {
+                $bh = $sh.TextFrame2.TextRange.BoundHeight
+                if ($bh -gt $sh.Height + 3) { [void]$issues.Add("${no}쪽: 글이 상자를 넘침 ($($sh.Name), 글 높이 $([int]$bh) > 상자 $([int]$sh.Height))") }
+            }
+            if ($sh.Top + $sh.Height -gt $H - 22 -and $sh.Name -ne '쪽번호' -and $sh.Height -lt $H - 5) { if ($sh.HasTable -or $sh.Name -like '목차_*') { [void]$issues.Add("${no}쪽: 표·목차가 쪽 아래로 넘침 ($($sh.Name))") } }
+        }
+    }
+    , $issues
+}
+
+try {
+    if ($Map) {
+      # 기본: 템플릿 → template\템플릿_지도.txt, 지역별 페이지 <지역>.pptx → 같은 폴더 <지역>_지도.txt.  -Template <파일>: 그 파일 옆 <이름>_지도.txt
+      $jobs = New-Object Collections.ArrayList
+      if ($mapOnlyTemplate) { [void]$jobs.Add(@($Template, (Join-Path (Split-Path $Template -Parent) ([IO.Path]::GetFileNameWithoutExtension($Template) + '_지도.txt')))) }
+      else {
+          [void]$jobs.Add(@($Template, (Join-Path $skill 'template\템플릿_지도.txt')))
+          foreach ($f in @(Get-ChildItem $regDir -Filter *.pptx -ErrorAction SilentlyContinue)) { [void]$jobs.Add(@($f.FullName, (Join-Path $regDir ($f.BaseName + '_지도.txt')))) }
+      }
+      foreach ($job in $jobs) {
+        $pres = $app.Presentations.Open($job[0], $true, $false, $false)
+        $sb = New-Object Text.StringBuilder
+        [void]$sb.AppendLine("# 템플릿 지도: $(Split-Path $job[0] -Leaf)  (만든 날 $(Get-Date -Format 'yyyy-MM-dd'))")
+        [void]$sb.AppendLine("# 장 번호 = 내용.json의 from. 도형 이름 = text·tables·pictures·delete에 쓰는 이름. 위치는 (왼쪽,위,너비,높이) pt")
+        [void]$sb.AppendLine("# 모든 쪽 바탕(마스터) 도형: " + ((@(foreach ($sh in $pres.SlideMaster.Shapes) { if ($sh.Type -ne 14) { $sh.Name + $(if ($sh.HasTextFrame -and $sh.TextFrame.HasText) { "='" + $sh.TextFrame.TextRange.Text + "'" }) } })) -join ', '))
+        foreach ($s in $pres.Slides) {
+            [void]$sb.AppendLine("")
+            [void]$sb.AppendLine("=== $($s.SlideIndex)장  레이아웃: $($s.CustomLayout.Name)")
+            $deco = @()
+            foreach ($sh in $s.Shapes) {
+                if ($sh.Name -like '아이콘*' -or $sh.Type -eq 9) { $deco += $sh.Name; continue }   # 아이콘·선은 지울 때만 쓰니 한 줄로
+                [void]$sb.AppendLine(("  {0}  ({1:N0},{2:N0},{3:N0},{4:N0})  {5}" -f $sh.Name, $sh.Left, $sh.Top, $sh.Width, $sh.Height, (Shape-Text $sh)))
+            }
+            if ($deco) { [void]$sb.AppendLine("  (아이콘·선: $($deco -join ', '))") }
+            $lay = @(foreach ($sh in $s.CustomLayout.Shapes) { if ($sh.Type -ne 14) { $sh.Name } })
+            if ($lay) { [void]$sb.AppendLine("  (바탕에 있는 도형 — master.delete로만 지움, 같은 바탕을 쓰는 모든 쪽에서 지워짐: $($lay -join ', '))") }
+        }
+        $pres.Close(); $pres = $null
+        [IO.File]::WriteAllText($job[1], $sb.ToString(), (New-Object Text.UTF8Encoding $true))
+        Log "템플릿 지도를 만들었습니다: $($job[1])"
+      }
+      exit 0
+    }
+
+    if ($Png) {
+        $pres = $app.Presentations.Open((Resolve-Path $Png).Path, $true, $false, $false)
+        Export-Png $pres (Join-Path (Split-Path $Png -Parent) ('PNG_' + [IO.Path]::GetFileNameWithoutExtension($Png)))
+        $pres.Close(); exit 0
+    }
+
+    if (-not $Spec) { Log '사용법: make_guide.ps1 -Spec <내용.json>  |  -Map  |  -Png <pptx>'; exit 1 }
+    # 내용.json은 맨 위에서 읽었다($cfg, $specDir, $outPath)
+    Set-Location $specDir   # 사진 경로는 내용.json이 있는 폴더 기준으로도 쓸 수 있다
+    if (Test-Path $outPath) { Log "오류: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다. 버전 번호(_v2 등)를 올려 주세요: $outPath"; exit 1 }
+    New-Item -ItemType Directory -Force (Split-Path $outPath -Parent) | Out-Null
+
+    # 공개 템플릿의 '그림 자리'(남이 만든 공항 지도·물품 사진, 결정 151)를 C:\HABI\그림\ 그림으로 채운 임시 사본을 연다
+    $filledTpl = Join-Path $env:TEMP "하비_템플릿_$PID.pptx"
+    $fillMsg = & (Join-Path $PSScriptRoot '그림채우기.ps1') -In $Template -Out $filledTpl
+    $pres = $app.Presentations.Open($filledTpl, $true, $true, $false)   # 읽기 전용 + 제목 없는 복사본: 템플릿은 바뀌지 않는다
+    $notes = New-Object Collections.ArrayList   # 고친 것은 아니지만 사람이 알아야 할 것 (점검결과.txt에 같이 적음)
+    foreach ($m in @($fillMsg)) { if ($m) { [void]$notes.Add($m) } }
+    $leftIssues = New-Object Collections.ArrayList   # 템플릿 예시(가짜 행사) 글이 남은 곳
+    $srcId = @{}   # 장 열쇠("5" = 템플릿 5장, "일본_1" = 일본 지역별 페이지 1장) → 원본 장 SlideID
+    $i = 0; foreach ($s in $pres.Slides) { $i++; $srcId["$i"] = $s.SlideID }
+    $tplCount = $i
+
+    # 지역별 페이지(결정 106~108): 최상위 "region": "일본"이면 그 지역의 자동 장(세관·전자입국신고)을 입국 안내 장 앞에 붙인다.
+    # slides 안 {"region": "일본", "from": 3}처럼 직접 넣은 장은 적힌 자리에 들어간다.
+    $items = New-Object Collections.ArrayList; foreach ($it in @($cfg.slides)) { [void]$items.Add($it) }
+    $regCfg = @{}
+    $regions = @(@($cfg.region) + @(foreach ($it in $items) { $it.region }) | Where-Object { $_ } | Select-Object -Unique)
+    foreach ($r in $regions) {
+        $rp = Join-Path $regDir "$r.pptx"; $rj = Join-Path $regDir "$r.json"
+        if (-not (Test-Path $rp)) { throw "지역별 페이지 '$r'이(가) 없습니다: $rp" }
+        $regCfg[$r] = if (Test-Path $rj) { Get-Content $rj -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+        $before = $pres.Slides.Count; [void]$pres.Slides.InsertFromFile($rp, $before)
+        for ($k = $before + 1; $k -le $pres.Slides.Count; $k++) { $srcId["${r}_$($k - $before)"] = $pres.Slides.Item($k).SlideID }
+    }
+    if ($cfg.region -and $regCfg[$cfg.region]) {
+        $r = [string]$cfg.region; $rc = $regCfg[$r]
+        $at = -1; for ($k = 0; $k -lt $items.Count; $k++) { if (-not $items[$k].region -and ([int]$items[$k].from -in @($rc.앞에))) { $at = $k; break } }
+        foreach ($p in @($rc.장 | Where-Object { $_.자동 })) {
+            if (@($items | Where-Object { $_.region -eq $r -and [int]$_.from -eq [int]$p.from }).Count) { continue }   # 직접 넣었으면 그것을 쓴다
+            if ($at -lt 0) { [void]$notes.Add("$r 지역별 페이지 '$($p.이름)' 장을 붙이지 않았습니다(입국 안내 장 $(@($rc.앞에) -join '·')장을 하나도 쓰지 않음). 필요하면 slides에 직접 넣으세요."); continue }
+            $items.Insert($at, [pscustomobject]@{ region = $r; from = [int]$p.from }); $at++
+            [void]$notes.Add("$r 지역별 페이지 '$($p.이름)' 장을 기본 글 그대로 붙였습니다. 이번 행사에 맞게 확인하세요.")
+        }
+    }
+    $origIds = @($srcId.Values); $origCount = $origIds.Count
+    $pageOf = @{}; $fromOf = @{}; $tocAdds = New-Object Collections.ArrayList   # 장 열쇠 → 만든 쪽 번호, 목차에 넣을 줄
+    $markers = @(Get-Content (Join-Path $skill 'template\템플릿_예시단어.txt') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -and $_ -notmatch '^#' } | ForEach-Object { $_.Trim() })
+
+    for ($ix = 0; $ix -lt $items.Count; $ix++) {
+        $item = $items[$ix]
+        $from = [int]$item.from; $reg = [string]$item.region
+        $key = if ($reg) { "${reg}_$from" } else { "$from" }
+        if (-not $srcId.ContainsKey($key)) { throw $(if ($reg) { "slides의 region=$reg from=$from 장이 지역별 페이지에 없습니다." } else { "slides의 from=$from 이 템플릿 장 수(1~$tplCount)를 벗어났습니다." }) }
+        $src = $pres.Slides.FindBySlideID($srcId[$key])
+        $new = $src.Duplicate().Item(1)
+        $new.MoveTo($pres.Slides.Count)
+        $page = $pres.Slides.Count - $origCount; $nm = $(if ($reg) { "$reg ${from}장" } else { "${from}장" }) + "→새 ${page}쪽"
+        if (-not $pageOf.ContainsKey($key)) { $pageOf[$key] = $page }; $fromOf[$page] = $(if ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다
+        $toc = $item.toc
+        if (-not $toc -and $reg -and $regCfg[$reg]) {   # 지역 자동 장은 다음 템플릿 장의 목차 줄 앞에 넣는다(예: 국내 입국 면세 한도 앞)
+            $pc = @($regCfg[$reg].장 | Where-Object { [int]$_.from -eq $from -and $_.자동 })
+            $nx = @(for ($k = $ix + 1; $k -lt $items.Count; $k++) { if (-not $items[$k].region) { $items[$k]; break } })
+            if ($pc.Count -and $nx.Count) { $toc = [pscustomobject]@{ before = "목차_$([int]$nx[0].from)"; text = [string]$pc[0].목차 } }
+        }
+        if ($toc) { [void]$tocAdds.Add(@{ key = $key; after = [string]$toc.after; before = [string]$toc.before; text = [string]$toc.text }) }
+        $origTxt = @{}; foreach ($x in $new.Shapes) { $origTxt[$x.Name] = Shape-Text $x }
+        $bh0 = $null; foreach ($x in $new.Shapes) { if ($x.Name -eq '행사명') { $bh0 = $x.TextFrame.TextRange.BoundHeight; $bh0Size = $x.TextFrame.TextRange.Font.Size } }
+
+        # 1) replace: 쪽 안 모든 글(표·묶음 포함)에서 글자를 바꾼다. 글 모양은 그대로 둔다
+        if ($item.replace) {
+            $targets = New-Object Collections.ArrayList
+            foreach ($sh in $new.Shapes) {
+                if ($sh.Type -eq 6) { foreach ($g in $sh.GroupItems) { if ($g.HasTextFrame) { [void]$targets.Add($g.TextFrame.TextRange) } } }
+                elseif ($sh.HasTable) { $t = $sh.Table; for ($r = 1; $r -le $t.Rows.Count; $r++) { for ($c = 1; $c -le $t.Columns.Count; $c++) { [void]$targets.Add($t.Cell($r, $c).Shape.TextFrame.TextRange) } } }
+                elseif ($sh.HasTextFrame) { [void]$targets.Add($sh.TextFrame.TextRange) }
+            }
+            foreach ($p in $item.replace.PSObject.Properties) {
+                $val = ([string]$p.Value) -replace "`n", "`r"
+                foreach ($tr in $targets) { $guard = 0; while (($tr.Find($p.Name)) -and $guard++ -lt 50) { [void]$tr.Replace($p.Name, $val) } }
+            }
+        }
+        # 2) text: 도형 글 전체를 바꾼다 (줄바꿈은 \n)
+        if ($item.text) { foreach ($p in $item.text.PSObject.Properties) { Set-Rich $new.Shapes.Item($p.Name).TextFrame.TextRange ([string]$p.Value) -Purple } }
+        # 3) tables: 표 내용 [[칸,칸..],..]. 줄 수가 다르면 끝에서 늘리거나 줄인다. null 칸은 그대로 둔다
+        if ($item.tables) {
+            foreach ($p in $item.tables.PSObject.Properties) {
+                $t = $new.Shapes.Item($p.Name).Table; $rows = @($p.Value)
+                while ($t.Rows.Count -lt $rows.Count) { [void]$t.Rows.Add() }
+                while ($t.Rows.Count -gt $rows.Count) { $t.Rows.Item($t.Rows.Count).Delete() }
+                for ($r = 1; $r -le $rows.Count; $r++) {
+                    $cells = @($rows[$r - 1])
+                    for ($c = 1; $c -le [Math]::Min($cells.Count, $t.Columns.Count); $c++) {
+                        if ($null -ne $cells[$c - 1]) { Set-Rich $t.Cell($r, $c).Shape.TextFrame.TextRange ([string]$cells[$c - 1]) }
+                    }
+                }
+            }
+        }
+        # 4) pictures: 사진 칸을 사진으로 채운다 (칸 크기에 맞게 가운데를 잘라 채움)
+        #    PowerPoint는 사진을 "첫 번째 빈 사진 칸"에 넣어 버린다. 그러면 빈 목표 칸과 자리·이름을 맞바꿔 정리한다.
+        if ($item.pictures) {
+            Add-Type -AssemblyName System.Drawing
+            foreach ($p in $item.pictures.PSObject.Properties) {
+                $ph = $new.Shapes.Item($p.Name); $val = [Environment]::ExpandEnvironmentVariables([string]$p.Value)
+                # 회사 로고는 공개 묶음에 없고 처음 설치 때 C:\HABI\로고\ 에만 있다(결정 105). 이름만 쓰면(예: "로고_하나투어.png") 거기서 찾는다
+                if ($val -notmatch '[\\/]') { $val = Join-Path $(if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }) "로고\$val" }
+                if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 C:\HABI\로고\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
+                $file = (Resolve-Path -LiteralPath $val).Path
+                $L = $ph.Left; $T = $ph.Top; $W = $ph.Width; $Hh = $ph.Height
+                $im = [Drawing.Image]::FromFile($file); $iw = $im.Width; $ih = $im.Height; $im.Dispose()
+                if ($p.Name -match '로고') {   # 로고는 자르지 않고 비율을 지켜 칸 안에 가운데 맞춤. 사진 칸에 빨려 들어가지 않게 도형 채우기로 넣는다
+                    $sc = [Math]::Min($W / $iw, $Hh / $ih); $lw = $iw * $sc; $lh = $ih * $sc
+                    $logo = $new.Shapes.AddShape(1, $L + ($W - $lw) / 2, $T + ($Hh - $lh) / 2, $lw, $lh)
+                    $logo.Fill.UserPicture($file); $logo.Line.Visible = 0; $logo.Shadow.Visible = 0; $ph.Delete(); $logo.Name = $p.Name   # 새 도형은 테마 기본 그림자가 붙으니 끈다
+                    continue
+                }
+                $namesBefore = @(foreach ($x in $new.Shapes) { $x.Name })
+                $pic = $new.Shapes.AddPicture($file, $false, $true, $L, $T, -1, -1)
+                $gone = @(foreach ($x in $new.Shapes) { $x.Name }); $gone = @($namesBefore | Where-Object { $_ -notin $gone })
+                if ($pic.Type -eq 14 -and $gone.Count) {
+                    if ($gone[0] -ne $p.Name) {   # 다른 빈 칸(gone[0])에 들어감: 비어 있는 목표 칸을 그 자리로 옮기고 이름을 맞바꾼다
+                        $ph.Left = $pic.Left; $ph.Top = $pic.Top; $ph.Width = $pic.Width; $ph.Height = $pic.Height; $ph.Name = $gone[0]
+                    }
+                    $pic.Name = $p.Name
+                } else {   # 회색 상자 칸: 사진은 따로 들어오니 상자를 지우고 칸 이름·앞뒤 순서를 사진에 물려준다(이름이 '그림 N'이 되면 다시 채울 때 못 찾음)
+                    $z = $ph.ZOrderPosition; $ph.Delete(); $pic.Name = $p.Name
+                    while ($pic.ZOrderPosition -gt $z) { $pic.ZOrder(3) }   # 3 = 한 칸 뒤로
+                }
+                $sc = [Math]::Max($W / $iw, $Hh / $ih)   # 칸을 꽉 채우는 배율, 넘치는 쪽은 가운데 기준으로 잘림
+                $c = $pic.PictureFormat.Crop
+                $c.ShapeLeft = [single]$L; $c.ShapeTop = [single]$T; $c.ShapeWidth = [single]$W; $c.ShapeHeight = [single]$Hh
+                $c.PictureWidth = [single]($iw * $sc); $c.PictureHeight = [single]($ih * $sc); $c.PictureOffsetX = 0; $c.PictureOffsetY = 0
+            }
+        }
+        # 5) delete: 쓰지 않는 도형을 지운다
+        if ($item.delete) {
+            foreach ($n in @($item.delete)) {
+                $sh = $new.Shapes.Item([string]$n)
+                if ($sh.Name -like '*_바탕') {   # 상자(<접두>_<n>_바탕)를 지우면 그 안의 같은 접두 도형(<접두>_<n>_번호 등)과 이름 없는 원·글·선·화살표(바로 위 20pt 안)도 같이 지운다
+                    $x1 = $sh.Left; $x2 = $sh.Left + $sh.Width; $y1 = $sh.Top - 20; $y2 = $sh.Top + $sh.Height + 1
+                    $inside = @(foreach ($x in $new.Shapes) { if (($x.Name -match '^(Oval|TextBox|Isosceles Triangle|Rectangle|Connector) \d+$' -or $x.Name -like ($sh.Name -replace '바탕$', '*')) -and $x.Name -ne $sh.Name -and ($x.Left + $x.Width / 2) -ge $x1 -and ($x.Left + $x.Width / 2) -le $x2 -and $x.Top -ge $y1 -and ($x.Top + $x.Height) -le $y2) { $x } })
+                    foreach ($x in $inside) { $x.Delete() }
+                }
+                $sh.Delete()
+            }
+        }
+        # 6) 표지 제목: 템플릿보다 줄이 늘면(28pt는 13자 넘으면 3줄) 글자를 1pt씩 줄인다. 9pt 아래로는 안 줄인다
+        if ($bh0) {
+            $tr = $new.Shapes.Item('행사명').TextFrame.TextRange; $sz = $tr.Font.Size
+            while ($tr.BoundHeight -gt $bh0 + 3 -and $sz -gt 9) { $sz--; $tr.Font.Size = $sz }
+            if ($sz -lt $bh0Size) { [void]$notes.Add("${nm}: 표지 제목이 길어 글자를 ${bh0Size}pt → ${sz}pt로 줄였습니다. PNG로 보고, 더 짧은 제목이 좋으면 고치세요.") }
+        }
+        # 7) 템플릿 예시 흔적: 템플릿에 채워 둔 가짜 행사(도쿄 등) 글이 그대로 남았는지. 예시 단어가 내용.json에 없을 때만 걸린다(그 행사가 진짜 도쿄면 안 걸림)
+        foreach ($x in $new.Shapes) {
+            $o = $origTxt[$x.Name]; if (-not $o) { continue }; $f = Shape-Text $x
+            $hit = @($markers | Where-Object { $f.Contains($_) -and $o.Contains($_) -and -not $specRaw.Contains($_) })
+            if ($hit.Count) { [void]$leftIssues.Add("${page}쪽: 템플릿 예시 글이 남음 '$($hit -join "', '")' ($($x.Name)) → 이번 행사 내용으로 바꾸거나 지우기") }
+        }
+        Log "채움: $nm"
+    }
+    foreach ($id in $origIds) { $pres.Slides.FindBySlideID($id).Delete() }
+    # 목차: 줄 이름 목차_<열쇠>의 열쇠 = 템플릿 장 번호(지역 장은 <지역>_<n>). 쓴 장이면 끝 번호를 만든 쪽 번호로 고치고, 안 쓴 장이면 줄을 지우고 같은 칸 아래 줄을 당긴다.
+    #       slides의 "toc": {"after": "목차_9", "text": "· 온라인 체크인"} 이 있으면 after 줄을 복제해 그 아래에 목차_<열쇠>로 넣는다(선택 장).
+    #       "before": "목차_9"를 쓰면 그 줄 바로 위에 넣는다(지역 자동 장: 국내 입국 면세 한도 앞).
+    function Get-Pitch($s, $ln) {
+        $below = @(@(foreach ($x in $s.Shapes) { if ($x.Name -like '목차_*' -and [Math]::Abs($x.Left - $ln.Left) -lt 2 -and $x.Top -gt $ln.Top + 1) { $x } }) | Sort-Object Top)
+        if ($below -and $below[0].Name -notlike '목차_묶음*' -and ($below[0].Top - $ln.Top) -lt 2 * $ln.Height) { $below[0].Top - $ln.Top } else { $ln.Height + 0.6 }
+    }
+    function Move-Below($s, $ln, $dy) { foreach ($x in $s.Shapes) { if ($x.Name -like '목차_*' -and [Math]::Abs($x.Left - $ln.Left) -lt 2 -and $x.Top -gt $ln.Top + 1) { $x.Top += $dy } } }
+    function Find-Shape($name) { foreach ($s in $pres.Slides) { foreach ($x in $s.Shapes) { if ($x.Name -eq $name) { return @($s, $x) } } } }
+    foreach ($q in $tocAdds) {
+        $ref = if ($q.before) { $q.before } else { $q.after }
+        $hit = Find-Shape $ref; if (-not $hit) { throw "toc '$ref' 목차 줄을 찾지 못했습니다." }
+        $s = $hit[0]; $ln = $hit[1]; $dy = Get-Pitch $s $ln
+        if ($q.before) {   # 그 줄과 아래 줄을 내리고 빈자리에 새 줄
+            $top = [single]$ln.Top
+            Move-Below $s $ln $dy
+            $ln.Top = [single]($top + $dy)
+            $c = $ln.Duplicate().Item(1)
+            $c.Left = $ln.Left
+            $c.IncrementTop([single]($top - $c.Top))   # $c.Top = $top 은 여기서 "Specified cast is not valid"가 나서 상대 이동으로 맞춘다
+        }
+        else { Move-Below $s $ln $dy; $c = $ln.Duplicate().Item(1); $c.Left = $ln.Left; $c.Top = $ln.Top + $dy }
+        $c.Name = "목차_$($q.key)"
+        $tr = $c.TextFrame.TextRange; $t = $tr.Text.TrimEnd()
+        if ($t -match '^(.*?)(\d+)$') { $tr.Characters(1, $Matches[1].TrimEnd().Length).Text = $q.text }   # 앞 글만 바꿔 줄 모양(번호 색 등)을 그대로 둔다
+    }
+    foreach ($s in $pres.Slides) {
+        foreach ($x in @(foreach ($y in $s.Shapes) { $y })) {
+            if ($x.Name -notmatch '^목차_(?!묶음)(.+)$') { continue }
+            $n = $Matches[1]
+            if ($pageOf.ContainsKey($n)) {
+                $tr = $x.TextFrame.TextRange; $t = $tr.Text.TrimEnd()
+                if ($t -match '(\d+)$') { $tr.Characters($t.Length - $Matches[1].Length + 1, $Matches[1].Length).Text = [string]$pageOf[$n] }
+            } else { $dy = Get-Pitch $s $x; Move-Below $s $x (-$dy); $x.Delete() }
+        }
+    }    # 쪽번호 글상자는 템플릿 장 번호가 적혀 있으니, 만든 순서대로 다시 적는다
+    # 단계 번호(<접두>_<n>_번호): 지운 단계가 있어도 1, 2, 3…으로 이어 적는다. 템플릿에서 이름 번호보다 큰 번호가 적힌 장(15장 미팅_1_번호 = 7)은
+    # 바로 앞 쪽이 템플릿 바로 앞 장(14장)이면 그 쪽 마지막 번호 다음부터, 아니면 1부터 적는다. 도형 모양이 아니라 이름만 본다.
+    $lastNo = @{}
+    foreach ($s in $pres.Slides) {
+        $nums = @(@(foreach ($x in $s.Shapes) { if ($x.Name -match '_(\d+)_번호$') { $key = [int]$Matches[1]; $t = $x.TextFrame.TextRange.Text.Trim(); if ($t -match '^\d+$') { [pscustomobject]@{ Shape = $x; Key = $key; Orig = [int]$t } } } }) | Sort-Object Key)
+        $k = 0
+        if ($nums.Count -gt 0) {
+            if ($nums[0].Orig -gt $nums[0].Key -and $fromOf[$s.SlideIndex] -gt 1 -and $fromOf[$s.SlideIndex - 1] -eq $fromOf[$s.SlideIndex] - 1 -and $lastNo.ContainsKey($s.SlideIndex - 1)) { $k = $lastNo[$s.SlideIndex - 1] }
+            foreach ($g in $nums) { $k++; if ($g.Orig -ne $k) { $g.Shape.TextFrame.TextRange.Text = [string]$k } }
+            $lastNo[$s.SlideIndex] = $k
+        }
+    }    foreach ($s in $pres.Slides) { foreach ($x in $s.Shapes) { if ($x.Name -eq '쪽번호') { $x.TextFrame.TextRange.Text = [string]$s.SlideIndex } } }
+
+    # 6) master: 모든 쪽 바탕(마스터·레이아웃)의 글과 로고. 회사 이름·주소, 고객사 로고 자리
+    if ($cfg.master) {
+        $bases = @($pres.SlideMaster) + @(foreach ($l in $pres.SlideMaster.CustomLayouts) { $l })
+        foreach ($b in $bases) {
+            $shapes = @(foreach ($sh in $b.Shapes) { $sh })
+            foreach ($sh in $shapes) {
+                if ($cfg.master.logos -and $cfg.master.logos.PSObject.Properties.Name -contains $sh.Name) {
+                    $v = [string]$cfg.master.logos.($sh.Name)
+                    if ($v) {   # 빈 글("")이면 지우기만 한다
+                        $pic = $b.Shapes.AddPicture((Resolve-Path $v).Path, $false, $true, $sh.Left, $sh.Top, -1, -1)
+                        $pic.LockAspectRatio = -1
+                        $sc = [Math]::Min($sh.Width / $pic.Width, $sh.Height / $pic.Height); $pic.Width = $pic.Width * $sc   # 칸 안에 다 보이게
+                        $pic.Left = $sh.Left + ($sh.Width - $pic.Width) / 2; $pic.Top = $sh.Top + ($sh.Height - $pic.Height) / 2
+                    }
+                    $sh.Delete(); continue
+                }
+                if (@($cfg.master.delete) -contains $sh.Name) { $sh.Delete(); continue }
+                if ($cfg.master.replace -and $sh.HasTextFrame -and $sh.TextFrame.HasText) {
+                    foreach ($p in $cfg.master.replace.PSObject.Properties) { $tr = $sh.TextFrame.TextRange; $guard = 0; while (($tr.Find($p.Name)) -and $guard++ -lt 20) { [void]$tr.Replace($p.Name, [string]$p.Value) } }
+                }
+            }
+        }
+        Log '채움: 바탕(마스터·레이아웃)'
+    }
+
+    $pres.SaveAs($outPath, 24)   # 24 = pptx
+    Log "저장: $outPath ($($pres.Slides.Count)쪽)"
+    $issues = Check-Deck $pres
+    foreach ($n in $leftIssues) { [void]$issues.Add($n) }
+    foreach ($n in $notes) { [void]$issues.Add("알림 - $n") }
+    $pngDir = Join-Path (Split-Path $outPath -Parent) ('PNG_' + [IO.Path]::GetFileNameWithoutExtension($outPath))
+    Export-Png $pres $pngDir
+    $pres.Close()
+    $rep = Join-Path $pngDir '점검결과.txt'
+    if ($issues.Count) { [IO.File]::WriteAllLines($rep, [string[]]$issues, (New-Object Text.UTF8Encoding $true)); Log "점검: 고칠 곳 $($issues.Count)개 -> $rep"; $issues | ForEach-Object { Write-Host "  - $_" } }
+    else { [IO.File]::WriteAllText($rep, '자동 점검에서 걸린 곳 없음. PNG를 눈으로 확인하세요.', (New-Object Text.UTF8Encoding $true)); Log '점검: 자동 점검에서 걸린 곳 없음' }
+    exit 0
+}
+catch { Log "오류: $($_.Exception.Message) (줄 $($_.InvocationInfo.ScriptLineNumber))"; exit 1 }
+finally {
+    if ($pres) { try { $pres.Saved = -1; $pres.Close() } catch {} }   # 오류로 멈춰도 숨은 창을 남기지 않는다
+    Close-PowerPoint
+}

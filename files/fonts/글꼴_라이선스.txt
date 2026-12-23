@@ -1,0 +1,12 @@
+이 폴더의 글꼴은 SIL Open Font License 1.1(OFL)로 배포되는 무료 글꼴입니다.
+회사 안에서 설치·사용·문서에 넣기·함께 배포하기가 허용됩니다. 글꼴 파일만 따로 팔 수는 없습니다.
+
+Pretendard  (Pretendard-*.ttf, 9개)
+  Copyright (c) 2021-2022 Kil Hyung-jin (길형진), with Reserved Font Name Pretendard.
+  https://github.com/orioncactus/pretendard
+
+Paperlogy  (Paperlogy-*.ttf, 9개)
+  Copyright (c) 2024 피티앤 (PTN)
+  (글꼴 파일 속성의 저작권 표시. OFL 무료 글꼴 — 2026-12-15 확정사항 3-2 기준)
+
+라이선스 전문: https://openfontlicense.org/open-font-license-official-text/
