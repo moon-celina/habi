@@ -11,11 +11,14 @@ $skill = Split-Path $PSScriptRoot -Parent
 $defaultTemplate = Join-Path $skill 'template\안내문_템플릿.pptx'
 $regDir = Join-Path $skill 'template\지역별 페이지'   # 지역별 페이지(결정 106): <지역>.pptx + <지역>.json(자동으로 붙는 장·목차 글)
 $addFile = Join-Path $skill 'template\추가 페이지\추가 페이지.pptx'   # 추가 페이지(결정 164·166): 기본 템플릿에 없는 장. 내용.json {"add": n}
-$habi = if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }   # 작업 폴더(결정 127). 시험 때만 HABI_HOME으로 바꾼다
+# 하비 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178). 스킬 폴더가 연결(정션)이면 실제 자리로 따라가 하비경로.ps1을 찾는다
+$sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType) { $sk = Get-Item -LiteralPath @($sk.Target)[0] -Force }
+$hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths
 $mapOnlyTemplate = $Map -and $Template   # -Map -Template <파일>: 그 파일 지도만 옆에 만든다
 if (-not $Template) { $Template = $defaultTemplate }
-# 기록은 결과 pptx 옆 기록\ 폴더에 남긴다(스킬 폴더에는 아무것도 만들지 않는다). 결과 폴더를 모를 때(-Map, 내용 파일 오류)는 C:\HABI\기록\
-$logDir = Join-Path $habi '기록'
+# 기록은 결과 pptx 옆 기록\ 폴더에 남긴다(스킬 폴더에는 아무것도 만들지 않는다). 결과 폴더를 모를 때(-Map, 내용 파일 오류)는 {기록}
+$logDir = $HB['기록']
 $specErr = $null
 if ($Png) { if (Test-Path $Png) { $Png = (Resolve-Path $Png).Path; $logDir = Join-Path (Split-Path $Png -Parent) '기록' } }   # 전체 경로로 바꿔야 PNG 폴더가 pptx 옆에 생긴다
 elseif ($Spec) {
@@ -27,7 +30,7 @@ elseif ($Spec) {
         if (-not [IO.Path]::IsPathRooted($outPath)) { $outPath = Join-Path $specDir $outPath }
         $outPath = [IO.Path]::GetFullPath($outPath)
         # 원본 지키기(결정 127): 사용자가 준 파일을 둔 원본\ 폴더 안에는 결과도 기록도 만들지 않는다
-        if ($outPath -match '\\원본(\\|$)') { $specErr = "원본 폴더에는 만들지 않습니다. output을 수정본\ 아래로 바꿔 주세요: $outPath" }
+        if ($outPath -match ('\\' + [regex]::Escape($HB['이름.원본']) + '(\\|$)')) { $specErr = "원본 폴더에는 만들지 않습니다. output을 $($HB['이름.안내문'])\ 아래로 바꿔 주세요: $outPath" }
         else { $logDir = Join-Path (Split-Path $outPath -Parent) '기록' }
     } catch { $specErr = "내용 파일을 읽지 못했습니다: $Spec ($($_.Exception.Message))" }
 }
@@ -190,7 +193,7 @@ try {
     if (Test-Path $outPath) { Log "오류: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다. 버전 번호(_v2 등)를 올려 주세요: $outPath"; exit 1 }
     New-Item -ItemType Directory -Force (Split-Path $outPath -Parent) | Out-Null
 
-    # 공개 템플릿의 '그림 자리'(남이 만든 공항 지도·물품 사진, 결정 151)를 C:\HABI\그림\ 그림으로 채운 임시 사본을 연다
+    # 공개 템플릿의 '그림 자리'(남이 만든 공항 지도·물품 사진, 결정 151)를 {안내문.그림} 그림으로 채운 임시 사본을 연다
     $filledTpl = Join-Path $env:TEMP "하비_템플릿_$PID.pptx"
     $fillMsg = & (Join-Path $PSScriptRoot '그림채우기.ps1') -In $Template -Out $filledTpl
     $pres = $app.Presentations.Open($filledTpl, $true, $true, $false)   # 읽기 전용 + 제목 없는 복사본: 템플릿은 바뀌지 않는다
@@ -310,10 +313,10 @@ try {
             Add-Type -AssemblyName System.Drawing
             foreach ($p in $item.pictures.PSObject.Properties) {
                 $ph = $new.Shapes.Item($p.Name); $val = [Environment]::ExpandEnvironmentVariables([string]$p.Value)
-                # 회사 로고는 공개 묶음에 없고 처음 설치 때 C:\HABI\로고\ 에만 있다(결정 105). 이름만 쓰면(예: "로고_하나투어.png") 거기서 찾는다
-                if ($val -notmatch '[\\/]') { $val = Join-Path $(if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }) "로고\$val" }
-                if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 C:\HABI\로고\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
-                if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { $g = Join-Path $habi "그림\$val"; if (Test-Path -LiteralPath $g) { $val = $g } }   # 사내 그림(예: 미팅포인트\인천T2_….jpg, 결정 164)은 C:\HABI\그림\ 에서
+                # 회사 로고는 공개 묶음에 없고 처음 설치 때 {로고}\ 에만 있다(결정 105). 이름만 쓰면(예: "로고_하나투어.png") 거기서 찾는다
+                if ($val -notmatch '[\\/]') { $val = Join-Path $HB['로고'] $val }
+                if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 $($HB['로고'])\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
+                if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { $g = Join-Path $HB['안내문.그림'] $val; if (Test-Path -LiteralPath $g) { $val = $g } }   # 사내 그림(예: 미팅포인트\인천T2_….jpg, 결정 164)은 {안내문.그림}에서
                 if (-not (Test-Path -LiteralPath $val)) { throw "${nm}: 사진 파일이 없습니다($($p.Name) = $val)" }
                 $file = (Resolve-Path -LiteralPath $val).Path
                 $fit = $p.Name -match '터미널지도|미팅포인트'   # 미팅포인트 그림은 표시·글이 가장자리에 있어 자르지 않고 칸 안에 맞춘다

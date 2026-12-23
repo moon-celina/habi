@@ -1,12 +1,16 @@
-﻿# 사내만 그림 채우기 (대표 결정 151). 공개 템플릿의 '그림 자리' 그림을 C:\HABI\그림\ 의 실제 그림으로 바꾼 pptx를 만든다.
+﻿# 사내만 그림 채우기 (대표 결정 151). 공개 템플릿의 '그림 자리' 그림을 {안내문.그림} 의 실제 그림으로 바꾼 pptx를 만든다.
 #   그림채우기.ps1 -In <pptx> -Out <pptx>     (In과 Out이 같아도 된다)
-#   - C:\HABI\그림\그림_목록.txt 한 줄 = <pptx 안 이름>|<파일>|<자리 그림 MD5>|<무엇>. 자리 그림 MD5가 맞는 그림만 바꾼다(pptx 안 이름은 안 봄)(이미 채운 파일·고친 칸은 그대로).
+#   - {안내문.그림}\그림_목록.txt 한 줄 = <pptx 안 이름>|<파일>|<자리 그림 MD5>|<무엇>. 자리 그림 MD5가 맞는 그림만 바꾼다(pptx 안 이름은 안 봄)(이미 채운 파일·고친 칸은 그대로).
 #   - 그림 폴더·파일이 없으면 그 칸은 '그림 자리'로 두고 한 줄 알린다(알릴 것이 없으면 아무것도 내보내지 않음).
 param([Parameter(Mandatory)][string]$In, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$dir = Join-Path $(if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }) '그림'
+# 하비 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178). 스킬 폴더가 연결(정션)이면 실제 자리로 따라가 하비경로.ps1을 찾는다
+$sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType) { $sk = Get-Item -LiteralPath @($sk.Target)[0] -Force }
+$hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths
+$dir = $HB['안내문.그림']
 $list = Join-Path $dir '그림_목록.txt'
 $rows = if (Test-Path $list) { @(Get-Content $list -Encoding UTF8 | Where-Object { $_ -and $_ -notmatch '^#' } | ForEach-Object { , ($_ -split '\|') }) } else { @() }
 $tmp = "$Out.채우는중"

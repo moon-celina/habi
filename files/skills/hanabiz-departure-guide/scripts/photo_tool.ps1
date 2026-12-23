@@ -6,7 +6,7 @@
 #   칸 비율로 미리 자르기: photo_tool.ps1 -Crop "<사진>" -Slot 사진_관광지1 -Focus top -Out "<새 파일.jpg>"
 # -Slot 은 사진 칸 이름(템플릿에서 크기를 읽음) 또는 너비,높이(pt). 템플릿은 스킬의 template\안내문_템플릿.pptx,
 #   내용.json에 "template"을 따로 썼으면 -Template "<그 pptx>"를 같이 적는다.
-# 기록: -Out 이 있는 결과 폴더의 기록\ (사진\ 안이면 한 칸 위), 없으면 C:\HABI\기록\
+# 기록: -Out 이 있는 결과 폴더의 기록\ (사진\ 안이면 한 칸 위), 없으면 {기록}
 param([string]$Find, [string]$Get, [string]$Sheet, [string]$Crop, [Alias('Slot')][string]$SlotText, [switch]$List, [string]$Template,
       [ValidateSet('center','top','bottom','left','right')][string]$Focus = 'center', [string]$Out)
 
@@ -19,7 +19,11 @@ $skill = Split-Path $PSScriptRoot -Parent
 $addTpl = $null; if (-not $Template) { $Template = Join-Path $skill 'template\안내문_템플릿.pptx'; $addTpl = Join-Path $skill 'template\추가 페이지\추가 페이지.pptx' }   # 판 17: 추가 페이지 칸도 같이 본다
 if ($Out) { $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out) }
 # 스킬 폴더에는 아무것도 만들지 않는다
-$logDir = Join-Path $(if ($env:HABI_HOME) { $env:HABI_HOME } else { 'C:\HABI' }) '기록'
+# 하비 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178). 스킬 폴더가 연결(정션)이면 실제 자리로 따라가 하비경로.ps1을 찾는다
+$sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType) { $sk = Get-Item -LiteralPath @($sk.Target)[0] -Force }
+$hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }   # 판 17 이하 업데이트가 받은 직후엔 하비창\ 안 사본만 있음
+. $hp; $HB = Get-HabiPaths
+$logDir = $HB['기록']
 if ($Out) { $d = Split-Path $Out -Parent; if ((Split-Path $d -Leaf) -eq '사진') { $d = Split-Path $d -Parent }; $logDir = Join-Path $d '기록' }
 $logFile = Join-Path $logDir ("photo_tool_{0}.log" -f (Get-Date -Format 'yyMMdd'))
 function Log($m) { Write-Host $m; New-Item -ItemType Directory -Force $logDir | Out-Null; Add-Content $logFile "$(Get-Date -Format 'HH:mm:ss') $m" -Encoding UTF8 }
