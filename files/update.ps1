@@ -117,6 +117,12 @@ if ($UseNewTemplate -or $KeepTemplate) {
 }
 if ($SyncTemplate) { $m = Sync-Template (Bundle-Template); if ($m) { Write-Output $m.Trim(' ·') }; exit 0 }   # 설치기가 부른다
 
+# 바로가기(결정 161·162): 판이 바뀌면 바로가기.ps1로 바탕화면 '하비' 하나 + 시작 메뉴 '하비' 폴더로 맞추고 새 아이콘으로 다시 만든다.
+#   옛 판의 업데이트 프로그램이 새 판을 받은 경우(판 14 → 15)는 그 판에 이 코드가 없으니, 다음 업데이트 실행(로그인·매일·지금 업데이트) 때 아래 Shortcut-Due로 맞춘다
+#   바로가기.ps1은 하비창 폴더 안: 옛 판 업데이트도 폴더는 통째로 옮기지만 맨 위 새 파일은 안 옮김
+function Fix-Shortcuts { $bg = Join-Path $prog '하비창\바로가기.ps1'; if (-not (Test-Path $bg)) { return '' }; try { (@(& $bg -HabiRoot $work -ClaudeDir $cl) -join ' · ') } catch { "바로가기 실패: $($_.Exception.Message)" } }
+function Shortcut-Due { $mp = Join-Path $cl 'hanabiz_install.json'; if (-not (Test-Path $mp)) { return $false }; $v = (Get-Content $mp -Raw -Encoding UTF8 | ConvertFrom-Json).shortcutVersion; "$v" -ne (Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim() }
+
 # 여러 개가 한꺼번에 돌지 않게(로그인 + 매일 + 바로가기)
 $mutex = New-Object Threading.Mutex($false, 'Local\HabiUpdate')
 if (-not $mutex.WaitOne(0)) { exit 0 }
@@ -125,6 +131,7 @@ $script:last = ''; $code = 0; $win = @()
 try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로 끝냄
     if (-not (Test-Path $prog)) { throw '하비가 설치되어 있지 않습니다(프로그램 폴더 없음).' }
     foreach ($d in $work, $prog, (Join-Path $cl 'agents'), (Join-Path $cl 'skills')) { $ln = Get-LinkedAncestor $d; if ($ln) { throw "$d 가 링크 폴더($ln) 안에 있어 업데이트하지 않습니다(다른 곳 파일 보호). 망치에게 알려 주세요." } }
+    if (Shortcut-Due) { Write-Rec "바로가기 맞춤(판 $((Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim())): $(Fix-Shortcuts)" }
     foreach ($d in "$prog`_맞바꿈", (Join-Path $work '프로그램_옛')) { if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }   # 지난번 남은 것
 
     if ($Rollback) {
@@ -221,6 +228,7 @@ try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로
         throw "새 판을 클로드에 잇지 못해 되돌렸습니다: $why"
     }
     if (Test-Path $skipFile) { Remove-Item $skipFile -Force }
+    $sc = Fix-Shortcuts; if ($sc) { $t += " · $sc" }
     $after = Snap-Protected
     $legacy = Join-Path $env:USERPROFILE '.claude'   # 옛 판이 사용자 클로드 설정에 남긴 하비 흔적 정리(결정 154)
     if ((Test-Path (Join-Path $legacy 'hanabiz_install.json')) -and ([IO.Path]::GetFullPath($legacy) -ne [IO.Path]::GetFullPath($cl))) { $lo = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prog 'uninstall.ps1') -LegacyOnly -ClaudeDir $legacy 2>&1 | Out-String; $t += ' · 옛 판 흔적 정리'; if ($lo -match '\[확인\]') { $t += '(링크 폴더 안 것은 남김, 하비 점검 참고)' } }
