@@ -155,7 +155,7 @@ function Check-Deck($pres) {
                 if ($txt -match '\[(?! )[^\]]{1,90}\]|\{\{[^}]{1,40}\}\}') { [void]$issues.Add("${no}쪽: 자리표시가 남음 '$($Matches[0])' ($($sh.Name))") }
                 if ($sh.Name -like '관광지*' -and $txt -match '\d\s*일차|\d{1,2}:\d{2}') { [void]$issues.Add("${no}쪽: 관광지 장에 방문 일자·시각 '$($Matches[0])' ($($sh.Name)) → 넣지 않는다(대표 결정 19)") }
                 if ($txt -match '출발 전 공식 확인|확인 필요') { [void]$issues.Add("${no}쪽: '확인' 문구가 남음 ($($sh.Name))") }
-                if ($txt -match '^\s*(사진|지도|그림|QR) 자리') { [void]$issues.Add("${no}쪽: 사진 칸이 비어 있음 ($($sh.Name)) → 사진_고르기.md 순서(공식 → 현지어 이미지 검색)로 찾아 넣기. 빈칸으로 넘기지 않음(R39·결정 171)") }
+                if ($txt -match '^\s*(사진|지도|그림|QR) 자리') { [void]$issues.Add("${no}쪽: 사진 칸이 비어 있음 ($($sh.Name)) → 사진_고르기.md 순서로 찾아 넣기. 사진_선정기준.md에 맞는 사진이 끝내 없으면 결과 알림에 '직접 넣을 사진 칸'으로 적기(R39·결정 200)") }
                 if ($sh.Name -ne '쪽번호' -and $sh.Name -notlike '목차_*' -and $txt -match '\d+\s*쪽') { [void]$issues.Add("${no}쪽: 본문에 쪽 번호 '$($Matches[0])' ($($sh.Name)) → 쪽 번호 대신 장 이름으로 (대표 결정 112)") }
                 foreach ($run in $tr.Runs()) { if ($sh.Name -like '*_STEP') { break }; if ($run.Text.Trim() -and $run.Font.Size -lt 9) { [void]$issues.Add("${no}쪽: 9pt보다 작은 글자 $($run.Font.Size)pt '$($run.Text.Trim())' ($($sh.Name))"); break } }
             }
