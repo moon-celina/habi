@@ -3,17 +3,19 @@
 #   python 훅설정.py strip-plugins --settings <settings.json>   판 18까지 넣던 루루(habi-mods 마켓·model-router@habi-mods)만 뺀다(결정 181, 159의 루루 취소)
 # - install·uninstall도 하비가 넣었던 루루 줄(habi-mods)을 함께 뺀다. 사용자가 따로 넣은 다른 마켓·플러그인은 그대로.
 #   python 훅설정.py uninstall --settings <settings.json>
+#   heal(<settings.json>)   상태알림.py가 대화 시작 때 부른다: 판 30 이하 훅이면 새 묶음(Write·Edit도 기다림)으로 바꾼다(결정 239)
 # - 남의 설정은 그대로 두고 하비 훅만 더하고 뺀다(하비 훅 = args 끝이 상태알림.py인 것).
 # - 처음 넣을 때 원래 파일을 settings.json.hanabiz_backup으로 남기고, 뺄 때 하비 것을 뺀 결과가 원래와 같으면 원래 파일을 글자 그대로 되돌린다.
 # - settings.json이 JSON으로 안 읽히면(주석 등) 손대지 않고 종료 코드 3.
 import json, os, sys
 
 ASYNC = {"async": True}
+GUARDED = "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit"   # 판 31부터. 판 30까지는 "Bash|PowerShell"만 기다렸다
 EVENTS = {   # 훅 이름은 Claude Code 공식 문서 https://code.claude.com/docs/en/hooks (2026-12-22 확인)
     "SessionStart": [{}], "SessionEnd": [{}], "UserPromptSubmit": [{"sync": True}], "Stop": [{}], "StopFailure": [{}], "SubagentStop": [{}],   # UserPromptSubmit은 대화 제목(행사 이름)을 돌려주려 기다림
     "Notification": [{"matcher": "permission_prompt|elicitation_dialog|agent_needs_input"}],
-    "PreToolUse": [{"matcher": "Bash|PowerShell", "sync": True},   # --doing 명령 허락은 바로 답해야 해서 기다리게 한다(짧음)
-                   {"matcher": "Read|Grep|Glob|WebSearch|WebFetch|Write|Edit|MultiEdit|NotebookEdit|AskUserQuestion|mcp__.*"}],
+    "PreToolUse": [{"matcher": GUARDED, "sync": True},   # --doing 명령 허락·하비 밖으로 옮기기 막기(결정 239)는 바로 답해야 해서 기다리게 한다(짧음)
+                   {"matcher": "Read|Grep|Glob|WebSearch|WebFetch|AskUserQuestion|mcp__.*"}],
     "PostToolUse": [{"matcher": "*"}], "PostToolUseFailure": [{"matcher": "*"}],
 }
 
@@ -70,6 +72,22 @@ def write(path, cfg):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         f.write("\n")
+
+
+def heal(path):
+    """판 30 이하 설정(Write·Edit가 기다리지 않는 묶음)이면 같은 python·상태알림.py로 하비 훅만 다시 넣는다. 하비 훅이 없거나 이미 새 것이면 그대로."""
+    if not os.path.exists(path):
+        return False
+    cfg = read(path)
+    mine = [(g, h) for g in (cfg.get("hooks") or {}).get("PreToolUse") or [] if isinstance(g, dict)
+            for h in g.get("hooks") or [] if is_ours(h)]
+    if not mine or any(g.get("matcher") == GUARDED and not h.get("async") for g, h in mine):
+        return False
+    h = mine[0][1]
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()):   # 훅 안에서 불리므로 화면 글이 클로드에게 가지 않게
+        main(["install", "--settings", path, "--python", h["command"], "--script", h["args"][0]])
+    return True
 
 
 def main(argv):
