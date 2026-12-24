@@ -5,6 +5,7 @@
 #   막지 않는 것: 행사 폴더에 안내문·사진·예시 json 만들기, 내 설정 고치기, 하비 도구(.ps1·.py) 실행.
 #   같은 명령 안에서 글자 그대로 정한 변수(D=…, $d = '…', for f in …)는 풀어서 본다. 값을 모르거나 여러 값 중 하나라도 밖이면 막는다.
 # shortcut: 명령 글만 본다. 계산으로 만든 경로·cd로 옮긴 뒤의 상대 경로·탐색기 복사·채팅에 붙여 보여 주는 글은 못 본다(공통 규칙 R120~R122가 막음). 새 우회가 보이면 VERBS·검사를 늘린다.
+#   업무매뉴얼 정리본({업무매뉴얼}, 결정 244)은 하비 폴더 안 행사 폴더로도 복사·옮겨 적기를 막는다(거기서 다시 밖으로 나가지 않게).
 import os, re
 
 ASSET = {".pptx", ".potx", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".json", ".txt"}   # 행사 폴더로 가져가도 되는 것(양식·예시·그림)
@@ -43,6 +44,17 @@ def areas(root, here):
     for p in prot:
         real += [_n(p), _n(os.path.realpath(p))]
     return _n(root), sorted(set(real))
+
+
+def manual_dir(root, here):
+    """업무매뉴얼 정리본 폴더(결정 244). 이름은 경로표 한 곳."""
+    try:
+        import json
+        with open(os.path.join(here, "경로표.json"), encoding="utf-8-sig") as f:
+            t = json.load(f)
+        return _n(os.path.join(root, t["맨위"]["하비프로그램"], t["하비프로그램"]["업무매뉴얼"]))
+    except Exception:
+        return _n(os.path.join(root, "9. 하비 프로그램", "업무매뉴얼"))
 
 
 def under(p, base):
@@ -148,7 +160,7 @@ def variables(cmd):
     return {n: (first[n], v) for n, v in vals.items()}
 
 
-def check_command(cmd, cwd, root, prot):
+def check_command(cmd, cwd, root, prot, manual):
     cmd = DISCARD.sub(" ", cmd or "")
     known = variables(cmd)
     for seg in segments(cmd):
@@ -180,6 +192,8 @@ def check_command(cmd, cwd, root, prot):
             return f"하비 자리 파일을 묶거나 밖으로 보내려 함: {src[0]}"
         if outside:
             return f"하비 자리 파일을 하비 폴더 밖으로: {src[0]} → {outside[0]}"
+        if any(under(p, manual) for p in src) and any(not any(under(p, a) for a in prot) for p in others):
+            return f"업무매뉴얼 정리본을 다른 곳에 옮기려 함: {src[0]}"
         if copy and any(os.path.splitext(p)[1].lower() not in ASSET for p in src) and any(not any(under(p, a) for a in prot) for p in others):
             return f"하비 스킬·규칙을 하비 자리 밖에 통째로 복사하려 함: {src[0]}"
     return None
@@ -208,7 +222,7 @@ def rule_lines(prot):
     return lines
 
 
-def check_write(path, text, cwd, root, prot):
+def check_write(path, text, cwd, root, prot, manual):
     p = expand(path or "", cwd)
     if not p or p == "?" or any(under(p, a) for a in prot):
         return None
@@ -218,28 +232,30 @@ def check_write(path, text, cwd, root, prot):
         return f"하비 자리 밖에 스킬·에이전트 파일을 만들려 함: {p}"
     if "memory" not in parts and (FRONT.search(text or "") or FRONT2.search(text or "")):
         return f"하비 자리 밖에 스킬 모양 파일을 만들려 함: {p}"
-    if not under(p, root):
+    inside = under(p, root)                                # 하비 폴더 안 파일은 업무매뉴얼 정리본 글만 대조한다
+    if not inside or os.path.isdir(manual):
         mine = [l.strip() for l in (text or "").splitlines() if len(l.strip()) >= 30]
         if len(mine) >= 5:
-            rl = rule_lines(prot)
+            rl = rule_lines([manual] if inside else prot)
             same = sum(1 for l in mine if l in rl)
             if same >= 5 and same * 10 >= len(mine) * 3:
-                return f"하비 규칙 글을 하비 폴더 밖 파일에 옮겨 쓰려 함: {p}"
+                return f"{'업무매뉴얼 정리본' if inside else '하비 규칙'} 글을 다른 파일에 그대로 옮겨 쓰려 함: {p}"
     return None
 
 
 def check(ev, root, here):
     """PreToolUse 입력 하나 → 막을 이유(글) 또는 None."""
+    manual = manual_dir(root, here)
     root, prot = areas(root, here)
     tool, ti, cwd = ev.get("tool_name") or "", ev.get("tool_input") or {}, ev.get("cwd") or root
     if tool in ("Bash", "PowerShell"):
-        return check_command(ti.get("command"), cwd, root, prot)
+        return check_command(ti.get("command"), cwd, root, prot, manual)
     if tool == "Write":
-        return check_write(ti.get("file_path"), ti.get("content"), cwd, root, prot)
+        return check_write(ti.get("file_path"), ti.get("content"), cwd, root, prot, manual)
     if tool == "Edit":
-        return check_write(ti.get("file_path"), ti.get("new_string"), cwd, root, prot)
+        return check_write(ti.get("file_path"), ti.get("new_string"), cwd, root, prot, manual)
     if tool == "MultiEdit":
-        return check_write(ti.get("file_path"), "\n".join(e.get("new_string", "") for e in ti.get("edits") or []), cwd, root, prot)
+        return check_write(ti.get("file_path"), "\n".join(e.get("new_string", "") for e in ti.get("edits") or []), cwd, root, prot, manual)
     if tool == "NotebookEdit":
-        return check_write(ti.get("notebook_path"), ti.get("new_source"), cwd, root, prot)
+        return check_write(ti.get("notebook_path"), ti.get("new_source"), cwd, root, prot, manual)
     return None

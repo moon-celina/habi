@@ -91,6 +91,8 @@ foreach ($a in Get-ChildItem (Join-Path $here 'agents') -Filter *.md) {
 $skillsMine = @()
 foreach ($s in Get-ChildItem (Join-Path $here 'skills') -Directory) {
     $src = Join-Path $prog "skills\$($s.Name)"; $dst = Join-Path $cl "skills\$($s.Name)"
+    # 판이 되돌려져 가리킬 곳이 없어진 우리 연결은 지우고 다시 잇는다(update.ps1 Sync-Links와 같음)
+    $it = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if ($it -and $it.LinkType -and @($it.Target)[0] -eq $src -and -not (Test-Path -LiteralPath $src)) { Remove-Junction $dst }
     if ((Test-Path $dst) -and -not (Test-Path (Join-Path $dst ".$marker"))) { $warn += "스킬 $($s.Name): 같은 이름의 다른 폴더가 있어 건너뜀 ($dst)"; continue }
     robocopy $s.FullName $src /MIR /XD logs /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { $warn += "스킬 $($s.Name): 복사 실패 (robocopy $LASTEXITCODE)"; continue }
@@ -123,33 +125,25 @@ $imgSrc = Join-Path (Split-Path $here -Parent) '그림'; $imgDir = $HB['안내�
 if (Test-Path (Join-Path $imgSrc '그림_목록.txt')) { New-Item -ItemType Directory -Force $imgDir | Out-Null; Copy-Item (Join-Path $imgSrc '*') $imgDir -Recurse -Force; $ok += "사내 그림: $imgDir" }
 elseif (-not (Test-Path (Join-Path $imgDir '그림_목록.txt'))) { $warn += "'그림' 폴더가 없습니다. 처음 설치 파일을 압축을 푼 그대로 다시 실행해 주세요. 없으면 공항 지도·반입 물품 사진 칸이 '그림 자리'로 남습니다." }
 if (-not (Test-Path (Join-Path $logoSrc '*.png')) -and -not (Test-Path (Join-Path $logoDir '*.png'))) { $warn += "회사 로고 폴더가 없습니다. 처음 설치 파일(노션 첨부)을 압축을 푼 그대로(설치하기.bat 옆에 '로고' 폴더) 다시 실행해 주세요. 로고 없이 만들면 로고 칸이 빠집니다." }
+# 업무매뉴얼 정리본(결정 244): 처음 설치 파일의 '업무매뉴얼' 폴더에만 있다. {업무매뉴얼}은 프로그램 폴더 밖이라 업데이트가 손대지 않는다
+$docSrc = Join-Path (Split-Path $here -Parent) '업무매뉴얼'; $docDir = $HB['업무매뉴얼']
+if (Test-Path -LiteralPath (Join-Path $docSrc '목차.md')) {
+    try {
+        New-Item -ItemType Directory -Force $docDir | Out-Null; $docs = @(Get-ChildItem -LiteralPath $docSrc -Filter *.md -File)
+        foreach ($d in $docs) { Copy-Item -LiteralPath $d.FullName $docDir -Force -ErrorAction Stop }
+        Get-ChildItem -LiteralPath $docDir -Filter *.md -File | Where-Object { $_.Name -notin $docs.Name } | Remove-Item -Force   # 새 정리본에서 빠진 옛 글로 답하지 않게
+        $ok += "업무매뉴얼 정리본: 글 $($docs.Count)개"
+    } catch { $warn += "업무매뉴얼 정리본을 다 넣지 못했습니다($($_.Exception.Message)). 설치하기.bat을 다시 실행해 주세요." }
+} elseif (-not (Test-Path -LiteralPath (Join-Path $docDir '목차.md'))) { $warn += "'업무매뉴얼' 폴더가 없습니다. 회사 업무 방법을 하비에게 물으려면 처음 설치 파일을 압축을 푼 그대로 다시 실행해 주세요." }
 foreach ($m in @(& (Join-Path $prog 'update.ps1') -SyncTemplate -HabiRoot $work -ClaudeDir $cl)) { if ($m) { $warn += "기본 템플릿: $m" } }
 if (Test-Path -LiteralPath $HB['안내문.기본템플릿']) { $ok += "회사 양식 사본: $($HB['안내문.회사'])" }
 else { $warn += "기본 템플릿 사본($($HB['안내문.기본템플릿']))을 만들지 못했습니다. 설치하기.bat을 다시 실행하거나 망치에게 알려 주세요." }
 
-# 4) 글꼴: 사용자 글꼴로 설치 (관리자 권한 없이). 이미 있으면 건너뜀
-if (-not $TestMode) {
-    Add-Type -Namespace Hb -Name Font -MemberDefinition '[DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern int AddFontResourceW(string f);'
-}
-New-Item -ItemType Directory -Force $fontDir | Out-Null
-if (-not (Test-Path $fontReg)) { New-Item -Force $fontReg | Out-Null }
-$nf = 0
-foreach ($f in Get-ChildItem (Join-Path $here 'fonts') -Include *.ttf, *.otf -Recurse) {
-    $sys = Join-Path $env:WINDIR "Fonts\$($f.Name)"
-    $dst = Join-Path $fontDir $f.Name
-    $val = "$($f.BaseName) (TrueType)"
-    if ((Test-Path $sys) -or ((Test-Path $dst) -and (Get-ItemProperty $fontReg -Name $val -ErrorAction SilentlyContinue))) { continue }
-    try {
-        Copy-Item $f.FullName $dst -Force -ErrorAction Stop
-        New-ItemProperty $fontReg -Name $val -Value $dst -PropertyType String -Force | Out-Null
-        if (-not $TestMode) { [void][Hb.Font]::AddFontResourceW($dst) }
-        $fontsMine += $f.Name; $nf++
-    } catch { $warn += "글꼴 $($f.Name): 설치 실패 ($($_.Exception.Message))" }
-}
-$fontsMine = @($fontsMine | Select-Object -Unique)
-$fontsMissing = @(Get-ChildItem (Join-Path $here 'fonts') -Include *.ttf, *.otf -Recurse | Where-Object { -not (Test-Path (Join-Path $env:WINDIR "Fonts\$($_.Name)")) -and -not (Test-Path (Join-Path $fontDir $_.Name)) })   # 설치 뒤 확인(위험분석 6)
-if ($fontsMissing.Count) { $warn += "글꼴 $($fontsMissing.Count)개가 설치되지 않았습니다. 안내문이 다른 글꼴로 보일 수 있습니다. 설치하기.bat을 다시 실행하거나 망치에게 알려 주세요." }
-else { $ok += "글꼴: 새로 ${nf}개, 모두 있음 (Pretendard·Paperlogy)" }
+# 4) 글꼴: 사용자 글꼴로 설치 (관리자 권한 없이). 이미 있으면 건너뜀. 목록·해시는 하비창\글꼴목록.txt, zip에 없으면 그 글꼴만 받는다(판 33)
+$fr = try { & (Join-Path $here '하비창\글꼴맞춤.ps1') -FontDir $fontDir -FontReg $fontReg -Source (Join-Path $here 'fonts') } catch { [pscustomobject]@{ Added = @(); Missing = @('전부'); Why = $_.Exception.Message } }
+$fontsMine = @(@($fontsMine) + @($fr.Added) | Where-Object { $_ } | Select-Object -Unique)
+if ($fr.Missing.Count) { $warn += "글꼴 $($fr.Missing.Count)개가 설치되지 않았습니다($($fr.Missing -join ', '): $($fr.Why)). 안내문이 다른 글꼴로 보일 수 있습니다. 설치하기.bat을 다시 실행하거나 망치에게 알려 주세요." }
+else { $ok += "글꼴: 새로 $($fr.Added.Count)개, 모두 있음 (Pretendard·Paperlogy)" }
 
 # 5) 파이썬: 없으면 설치 (사용자 전용, 관리자 권한 없음). 엑셀·워드·HWP 읽기에 쓴다
 function Find-Python {

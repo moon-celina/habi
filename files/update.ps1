@@ -319,13 +319,31 @@ function Remove-Ruru {
     if ($did.Count) { "루루 뺌(결정 181): $($did -join ' · ')" }
 }
 
+# 글꼴(결정 243): 묶음에 글꼴이 없으니 빠진 PC는 여기서 그것만 받는다. 그래도 없으면 {설치결과}에 [확인] 줄을 남겨 하비가 첫 답에서 알린다(R24)
+function Fix-Fonts {
+    $gf = Join-Path $prog '하비창\글꼴맞춤.ps1'; $man = Get-Man
+    if (-not (Test-Path -LiteralPath $gf) -or -not $man -or -not $man.fontDir -or -not $man.fontReg) { return }
+    try { $r = & $gf -FontDir $man.fontDir -FontReg $man.fontReg } catch { Write-Rec "[확인] 글꼴 확인 실패: $($_.Exception.Message)"; return }
+    if ($r.Added.Count) {
+        Set-ManKey $man 'fonts' @(@($man.fonts) + @($r.Added) | Where-Object { $_ } | Select-Object -Unique)   # 지우기가 함께 지우게
+        [IO.File]::WriteAllText((Join-Path $cl 'hanabiz_install.json'), ($man | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+        Write-Rec "빠진 글꼴 $($r.Added.Count)개를 받아 넣음: $($r.Added -join ', ')"
+    }
+    $f = $HB['설치결과']; $was = @(if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Encoding UTF8 }); $now = @($was | Where-Object { $_ -notmatch '^\[확인\] 글꼴 \d+개' })
+    if ($r.Missing.Count) {
+        $now += "[확인] 글꼴 $($r.Missing.Count)개가 이 PC에 없습니다($($r.Missing -join ', ')). 안내문이 다른 글꼴로 보일 수 있습니다. 인터넷이 되면 다음 업데이트 때 다시 받고, 계속 그러면 처음 설치 파일로 다시 설치해 주세요."
+        Write-Rec "[확인] 글꼴 $($r.Missing.Count)개를 넣지 못함: $($r.Why)"
+    }
+    if (($now -join "`n") -ne ($was -join "`n")) { [IO.File]::WriteAllLines($f, [string[]]$now, (New-Object Text.UTF8Encoding $true)) }
+}
+
 # 여러 개가 한꺼번에 돌지 않게(로그인 + 매일 + 바로가기)
 $mutex = New-Object Threading.Mutex($false, 'Local\HabiUpdate')
 try { $got = $mutex.WaitOne($(if ($Migrate) { 600000 } else { 0 })) } catch [Threading.AbandonedMutexException] { $got = $true }   # -Migrate: 새 판을 받은 옛 업데이트가 끝나길 10분까지 기다림
 if (-not $got) { exit 0 }
 if ($Migrate) {
     $code = 0
-    try { $m = Move-Layout; if ($m) { Write-Rec $m }; $r = Remove-Ruru; if ($r) { Write-Rec $r } } catch { $code = 1; Write-Rec "폴더 정리 실패: $($_.Exception.Message) (다음 업데이트 때 다시)" } finally { $mutex.ReleaseMutex() }
+    try { $m = Move-Layout; if ($m) { Write-Rec $m }; $r = Remove-Ruru; if ($r) { Write-Rec $r }; Fix-Fonts } catch { $code = 1; Write-Rec "폴더 정리 실패: $($_.Exception.Message) (다음 업데이트 때 다시)" } finally { $mutex.ReleaseMutex() }
     exit $code
 }
 $tmp = $HB['업데이트임시']; $new = $HB['새판폴더']
@@ -336,6 +354,7 @@ try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로
     $ug = Join-Path $prog '하비창\사용기록.ps1'; if (Test-Path -LiteralPath $ug) { try { $ugMsg = @(& $ug -Retry) -join ' '; if ($ugMsg) { Write-Rec $ugMsg } } catch { Write-Rec "[확인] 사용 기록 다시 보내기 실패: $($_.Exception.Message)" } }   # 결정 237: 못 보낸 익명 사용 기록도 같은 때 다시   # 결정 187: 못 보낸 제안은 로그인·매일 다시   # 폴더 자리·루루 빼기 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
     if (-not (Test-Path $prog)) { throw '하비가 설치되어 있지 않습니다(프로그램 폴더 없음).' }
     foreach ($d in $work, $prog, (Join-Path $cl 'agents'), (Join-Path $cl 'skills')) { $ln = Get-LinkedAncestor $d; if ($ln) { throw "$d 가 링크 폴더($ln) 안에 있어 업데이트하지 않습니다(다른 곳 파일 보호). 망치에게 알려 주세요." } }
+    Fix-Fonts
     if (Shortcut-Due) { Write-Rec "바로가기 맞춤(판 $((Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim())): $(Fix-Shortcuts)" }
     foreach ($d in "$prog`_맞바꿈", "$prog`_옛") { if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }   # 지난번 남은 것
 
@@ -442,6 +461,7 @@ try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로
     $legacy = Join-Path $env:USERPROFILE '.claude'   # 옛 판이 사용자 클로드 설정에 남긴 하비 흔적 정리(결정 154)
     if ((Test-Path (Join-Path $legacy 'hanabiz_install.json')) -and ([IO.Path]::GetFullPath($legacy) -ne [IO.Path]::GetFullPath($cl))) { $lo = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prog 'uninstall.ps1') -LegacyOnly -ClaudeDir $legacy 2>&1 | Out-String; $t += ' · 옛 판 흔적 정리'; if ($lo -match '\[확인\]') { $t += '(링크 폴더 안 것은 남김, 하비 점검 참고)' } }
     if ($after -ne $before) { $d = @(Compare-Object ($before -split "`n") ($after -split "`n") | ForEach-Object { $_.InputObject.Split('|')[0] } | Select-Object -Unique -First 3); Write-Rec "경고: 업데이트 중 프로그램 밖 파일이 바뀌었습니다($($d -join ', ')). 망치에게 알려 주세요." }   # 일어나면 안 됨(시험으로 막음)
+    Fix-Fonts   # 새 판이 쓰는 글꼴이 늘었으면 바로
     Write-Rec "판 $mine → $theirs 바꿈$(if ($pre) { '(시범)' })$t$script:editNote"
 } } catch {
     $code = 1; Write-Rec "실패: $($_.Exception.Message) (옛 판 그대로)"

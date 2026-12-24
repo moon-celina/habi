@@ -77,7 +77,7 @@ if ($Install) {
                     Start-Process $f -ArgumentList '/VERYSILENT /NORESTART /NOCANCEL /SP- /CURRENTUSER' -Wait; Remove-Item $f -Force -ErrorAction SilentlyContinue
                 }
                 'Node' {   # 관리자 권한 없이: 공식 zip을 사용자 폴더에 풀고 PATH에 넣는다
-                    $lts = @(Invoke-RestMethod 'https://nodejs.org/dist/index.json' -UseBasicParsing | Where-Object { $_.lts })[0].version
+                    $lts = @((Invoke-RestMethod 'https://nodejs.org/dist/index.json' -UseBasicParsing) | Where-Object { $_.lts })[0].version   # 괄호: PowerShell 5.1은 목록을 한 덩어리로 넘겨 모든 판 번호가 주소에 붙었다(오류 400)
                     $f = Get-File "https://nodejs.org/dist/$lts/node-$lts-win-x64.zip" "node-$lts-win-x64.zip"
                     $dst = Join-Path $env:LOCALAPPDATA 'Programs\nodejs'
                     Expand-Archive $f (Join-Path $env:TEMP 'hb_node') -Force; Remove-Item $dst -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,0 +1,13 @@
+# 하비 템플릿·하비 창이 쓰는 글꼴(판 33, 결정 243). 글꼴맞춤.ps1이 읽는다. 한 줄 = 해시 두 칸 띄고 파일 이름.
+# 글꼴 파일은 처음 설치 zip의 files\fonts에만 있다. 없는 PC는 아래 주소(판 31을 올린 커밋에 고정, 내용이 바뀌지 않음)에서 빠진 것만 받아 해시를 맞춘다.
+# 템플릿에 새 글꼴을 쓰면 여기와 files\fonts에 더한다(올리기전_점검이 빠진 이름을 잡음). 저장소에 없던 글꼴이면 올린 뒤 주소도 바꾼다.
+주소=https://raw.githubusercontent.com/moon-celina/habi/1c3b5a662ec9aac62e2e0f2db0737aed84d2fcda/files/fonts/
+주소=https://cdn.jsdelivr.net/gh/moon-celina/habi@1c3b5a662ec9aac62e2e0f2db0737aed84d2fcda/files/fonts/
+CA92034A1C4602A57C55434DFDBF8428A0BB88AC84A99A5EFFEC1A41F0118127  Paperlogy-6SemiBold.ttf
+7EFFB892621474E9C2A9112F482EB87DD25B65A470E5AE5971BE5A68D89AD89B  Paperlogy-7Bold.ttf
+FB0324F8AC057E50F4F4632331617E347BFE5A04184F7B0DB514BE682FB6B25C  Paperlogy-8ExtraBold.ttf
+F6EF596DE10486B7D2B917EE8637B4B5C23848E1EFEDF3262DA8B3DC853CA1A2  Pretendard-Bold.ttf
+7151A94E1B36F99654F9861ECA086E158588D393A6C6ECE0DF53842831B9138C  Pretendard-ExtraBold.ttf
+0D64F524415C7E9F993BF196B954B4D816CDBDCADD3DD84A4C9891B3F70DDDE0  Pretendard-Light.ttf
+AB7EEEBE87A31C7B046F6435B56FBCD1992050874F82E22DF460AA5BB4674DF2  Pretendard-Regular.ttf
+E1DF81A8424B8F649AF0EC13BCB1A061A74379455AF08BC130BD749C904835BA  Pretendard-SemiBold.ttf

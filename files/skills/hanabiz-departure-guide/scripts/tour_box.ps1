@@ -8,7 +8,9 @@
 param([switch]$Save, [switch]$Find, [string]$City, [string]$Name, [string]$Desc, [string]$Photo, [string]$Source, [string]$Checked, [int]$MaxDays = 180)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$hp = Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) '하비경로.ps1'
+# 하비 폴더 이름은 프로그램 폴더의 경로표.json 한 곳에(결정 176~178). 스킬 폴더가 연결(정션)이면 실제 자리로 따라가 하비경로.ps1을 찾는다
+$sk = Get-Item -LiteralPath (Split-Path $PSScriptRoot) -Force; if ($sk.LinkType) { $sk = Get-Item -LiteralPath @($sk.Target)[0] -Force }
+$hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비경로.ps1'; if (-not (Test-Path -LiteralPath $hp)) { $hp = Join-Path (Split-Path (Split-Path $sk.FullName)) '하비창\하비경로.ps1' }
 . $hp; $HB = Get-HabiPaths
 $box = $HB['안내문.관광지보관함']
 function Safe([string]$s) { ($s.Trim() -replace '[\\/:*?"<>|]', ' ' -replace '\s+', ' ').Trim() }
