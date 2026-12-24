@@ -6,7 +6,7 @@
 #   pythonw 상태알림.py --talk last|new|suggest|<대화 id>  클로드 앱에서 마지막 하비 대화 / 새 대화 / 제안하기 대화(결정 185) / 그 대화로 가기(결정 137)
 # 무슨 일이 있어도 종료 코드 0: 알림이 실패해도 Claude 작업은 멈추지 않는다. 오류는 {로그}\상태알림.log에만.
 # 하비 세션만 다룬다: agent_type이 hanabiz-helper인 훅(--agent 창 또는 하비를 부른 하위 작업)과, 그 하비 창 세션 안의 하위 작업.
-import json, os, re, shutil, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -268,25 +268,42 @@ def front_claude_app():
                    creationflags=0x08000000, timeout=15, capture_output=True)
 
 
+def app_session_id(cli_id):
+    """Claude Code 대화 id(훅의 session_id) → 클로드 앱 대화 id(local_…). 앱이 저장한 대화 정보 파일을 읽기만 한다. 못 찾으면 None.
+    판 27까지 쓰던 'claude --desktop --resume'은 출력을 돌려받으면 실행을 거부해(종료 코드 1) 대화가 안 열렸다."""
+    import glob
+    pats = [os.path.expandvars(r"%LOCALAPPDATA%\Claude-Data\*\claude-code-sessions\**\local_*.json"),
+            os.path.expandvars(r"%APPDATA%\Claude\claude-code-sessions\**\local_*.json")]   # 옛 앱은 Roaming 쪽
+    best = None
+    for f in (f for p in pats for f in glob.glob(p, recursive=True)):
+        try:
+            with open(f, encoding="utf-8") as h:
+                txt = h.read()
+            if cli_id not in txt:
+                continue
+            j = json.loads(txt)
+        except (OSError, ValueError):
+            continue
+        if cli_id in (j.get("cliSessionId"), j.get("lastAssistantCliSessionId")) and str(j.get("sessionId", "")).startswith("local_"):
+            if not best or j.get("lastActivityAt", 0) > best.get("lastActivityAt", 0):
+                best = j
+    return best and best["sessionId"]
+
+
 def talk(which):
     """which = last | new | suggest | <대화 id>. 이어갈 대화가 있으면 그 대화를, 없으면 새 하비 대화를 연다. suggest = 늘 새 제안하기 대화"""
     ss = load_talks()["sessions"]
     s = None if which in ("new", "suggest") else (ss[0] if which == "last" and ss else next((x for x in ss if x.get("id") == which), None))
     if s:
         name = s.get("event") or s.get("title") or "하비"
-        exe = shutil.which("claude")
-        local = os.path.expandvars(r"%USERPROFILE%\.local\bin\claude.exe")   # 공식 설치 위치(막 깐 직후 PATH에 아직 없을 때)
-        if not exe and os.path.exists(local):
-            exe = local
-        if exe:   # 공식 문서: claude --desktop --resume <id> 가 그 대화를 클로드 앱에서 연다(구독 계정)
+        app_id = app_session_id(s["id"])
+        log(f"대화 열기 {s['id']} → 앱 대화 {app_id}")
+        if app_id:
             try:
-                r = subprocess.run([exe, "--desktop", "--resume", s["id"]], cwd=s.get("cwd") or ROOT, capture_output=True,
-                                   timeout=60, creationflags=0x08000000)
-                log(f"대화 열기 {s['id']} → 종료 코드 {r.returncode} {r.stdout.decode('utf-8', 'replace').strip()[:200]} {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
-                if r.returncode == 0:
-                    say(f"{name} 이어서 할게요")
-                    return
-            except (OSError, subprocess.SubprocessError) as e:
+                os.startfile("claude://claude.ai/epitaxy/" + app_id)   # 클로드 앱이 그 대화로 바로 넘어간다(판 28)
+                say(f"{name} 이어서 할게요")
+                return
+            except OSError as e:
                 log(f"대화 열기 실패: {e}")
         front_claude_app()
         say(f"왼쪽 목록에서 '{name}' 눌러 주세요")

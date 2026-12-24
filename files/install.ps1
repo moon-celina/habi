@@ -70,8 +70,8 @@ $hasCli = [bool](Get-Command claude -ErrorAction SilentlyContinue)
 $appTip = "클로드 앱을 열고 Code 탭에서 '출발전 안내문 만들어 줘'라고 말하세요."
 if ($hasCli) {   # 로그인 상태만 본다(이메일 등은 읽지 않음, 위험분석 8)
     $li = try { (cmd /c "claude auth status --json 2>nul" | Out-String | ConvertFrom-Json).loggedIn } catch { $null }
-    if ($li) { $ok += '클로드 코드 명령(claude): 있음, 로그인됨' } else { $warn += "클로드 코드 명령(claude)에 로그인되어 있지 않습니다. 하비를 두 번 누르면 클로드 앱만 열립니다. 클로드 앱에서 로그인했는지 확인해 주세요." }
-} else { $ok += '클로드 코드 명령(claude): 없음 → 하비를 두 번 누르면 클로드 앱만 앞으로 오고, 왼쪽 목록에서 행사 대화를 고릅니다' }
+    if ($li) { $ok += '클로드 코드 명령(claude): 있음, 로그인됨' } else { $warn += "클로드 코드 명령(claude)에 로그인되어 있지 않습니다. 클로드 앱에서 로그인했는지 확인해 주세요." }
+} else { $ok += '클로드 코드 명령(claude): 없음(하비 대화 열기는 클로드 앱만으로 됨, 판 28)' }
 
 # 2·3) 프로그램 파일은 {프로그램}\ 에 두고(대표 결정 128·174), 클로드가 찾는 .claude 쪽에는 연결만 둔다.
 #   스킬: .claude\skills\<이름> = 프로그램\skills\<이름>을 가리키는 디렉터리 정션(mklink /J, 관리자 권한 불필요)
