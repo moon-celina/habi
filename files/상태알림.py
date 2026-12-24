@@ -415,6 +415,35 @@ def summarize(text):
     return res or [text.strip()]
 
 
+# ---- 하비 기능을 하비 밖으로 옮기기 막기 (결정 239, 판 31). 검사는 하비창\복사막기.py, 훅 설정 고치기는 하비창\훅설정.py
+GUARD_REASON = "하비 기능(스킬·규칙·도구·양식)은 하비 안에서만 씁니다. 사용자에게 짧게 거절하고, 그 일을 하비에게 직접 시키면 된다고 알려 주세요(R120)."
+
+
+def _load(name):
+    import importlib.util
+    sys.dont_write_bytecode = True   # 프로그램 폴더에 __pycache__를 남기지 않게
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, "하비창", name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def guard(ev):
+    try:
+        return _load("복사막기").check(ev, ROOT, HERE)
+    except Exception as e:   # 검사가 고장 나도 하비 일은 멈추지 않는다(로그만)
+        log(f"옮기기 검사 오류: {type(e).__name__}: {e}")
+        return None
+
+
+def heal_hooks():
+    """판 30 이하에서 업데이트로 온 PC: 옛 update.ps1은 훅을 다시 넣지 않으므로 Write·Edit 검사 훅을 여기서 넣는다(다음 대화부터)."""
+    try:
+        _load("훅설정").heal(os.path.join(ROOT, ".claude", "settings.json"))
+    except Exception as e:
+        log(f"훅 고치기 오류: {type(e).__name__}: {e}")
+
+
 def clean(text):
     return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f]", " ", text)).strip()
 
@@ -453,6 +482,15 @@ def main(argv):
         if not is_habi(ev, st):
             return
         out = None
+        if ev.get("hook_event_name") == "PreToolUse":
+            why = guard(ev)
+            if why:   # 하비 기능을 하비 밖으로 옮기려 함(결정 239, R120): 막고 이유를 하비에게
+                log(f"옮기기 막음: {why}")
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                         "permissionDecisionReason": GUARD_REASON + f" ({why})"}}))
+                return
+        if ev.get("hook_event_name") in ("SessionStart", "UserPromptSubmit"):
+            heal_hooks()
         if ev.get("hook_event_name") == "PreToolUse" and is_doing_command((ev.get("tool_input") or {}).get("command")):
             out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                           "permissionDecisionReason": "하비 상태 글 알림"}}
