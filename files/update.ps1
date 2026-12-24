@@ -332,7 +332,8 @@ $tmp = $HB['업데이트임시']; $new = $HB['새판폴더']
 $script:last = ''; $code = 0; $win = @()
 try { & {   # 블록 안의 return = 할 일 없음(최신·주소 없음)으로 끝냄
     $lm = Move-Layout; if ($lm) { Write-Rec $lm }; $rr = Remove-Ruru; if ($rr) { Write-Rec $rr }
-    $sg = Join-Path $prog '하비창\제안보내기.ps1'; if (Test-Path -LiteralPath $sg) { try { $sgMsg = @(& $sg -Retry) -join ' '; if ($sgMsg) { Write-Rec $sgMsg } } catch { Write-Rec "[확인] 보내지 못한 제안 다시 보내기 실패: $($_.Exception.Message)" } }   # 결정 187: 못 보낸 제안은 로그인·매일 다시   # 폴더 자리·루루 빼기 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
+    $sg = Join-Path $prog '하비창\제안보내기.ps1'; if (Test-Path -LiteralPath $sg) { try { $sgMsg = @(& $sg -Retry) -join ' '; if ($sgMsg) { Write-Rec $sgMsg } } catch { Write-Rec "[확인] 보내지 못한 제안 다시 보내기 실패: $($_.Exception.Message)" } }
+    $ug = Join-Path $prog '하비창\사용기록.ps1'; if (Test-Path -LiteralPath $ug) { try { $ugMsg = @(& $ug -Retry) -join ' '; if ($ugMsg) { Write-Rec $ugMsg } } catch { Write-Rec "[확인] 사용 기록 다시 보내기 실패: $($_.Exception.Message)" } }   # 결정 237: 못 보낸 익명 사용 기록도 같은 때 다시   # 결정 187: 못 보낸 제안은 로그인·매일 다시   # 폴더 자리·루루 빼기 먼저(결정 174~178). 판 17 이하에서 받은 판 18이 옛 자리에서 처음 돌 때도 여기서 옮긴다
     if (-not (Test-Path $prog)) { throw '하비가 설치되어 있지 않습니다(프로그램 폴더 없음).' }
     foreach ($d in $work, $prog, (Join-Path $cl 'agents'), (Join-Path $cl 'skills')) { $ln = Get-LinkedAncestor $d; if ($ln) { throw "$d 가 링크 폴더($ln) 안에 있어 업데이트하지 않습니다(다른 곳 파일 보호). 망치에게 알려 주세요." } }
     if (Shortcut-Due) { Write-Rec "바로가기 맞춤(판 $((Get-Content (Join-Path $prog 'VERSION.txt') -Raw).Trim())): $(Fix-Shortcuts)" }
