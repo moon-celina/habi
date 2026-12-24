@@ -74,7 +74,7 @@ function Set-Rich($tr, [string]$s, [switch]$Purple) {
     if ($headFont) { Set-TabFonts $tr $headFont $bodyFont }
     foreach ($sp in $spans) {
         $f = $tr.Characters($sp[0], $sp[1]).Font; $f.Bold = -1; if ($Purple) { $f.Color.RGB = 0xA03070 }   # PowerPoint RGB는 BGR 순서: #7030A0
-        if ($f.NameFarEast -match '^Pretendard (Thin|ExtraLight|Light|Regular|Medium|SemiBold)$') { $f.Name = 'Pretendard Bold'; $f.NameFarEast = 'Pretendard Bold' }   # 굵기마다 글꼴 이름이 따로라 '굵게'만으로는 거의 안 굵어짐(템플릿 호텔 강조도 Pretendard Bold)
+        if ($f.NameFarEast -match '^Pretendard( (Thin|ExtraLight|Light|Regular|Medium|SemiBold))?$') { $f.Name = 'Pretendard Bold'; $f.NameFarEast = 'Pretendard Bold' }   # 굵기마다 글꼴 이름이 따로라 '굵게'만으로는 거의 안 굵어짐(템플릿 호텔 강조도 Pretendard Bold)
     }
 }
 function Set-TabFonts($tr, $head, $body) {
@@ -312,7 +312,7 @@ try {
         $new = $src.Duplicate().Item(1)
         $new.MoveTo($pres.Slides.Count)
         $page = $pres.Slides.Count - $origCount; $nm = $(if ($reg) { "$reg ${from}장" } else { "${from}장" }) + "→새 ${page}쪽"
-        if (-not $pageOf.ContainsKey($key)) { $pageOf[$key] = $page }; $fromOf[$page] = $(if ($reg -eq '추가') { 1000 + $from } elseif ($reg -eq '양식') { 2000 + $from } elseif ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다. 추가 페이지끼리는 잇는다(추가 4→5 입국 수속→현지 미팅)
+        if ($pageOf.ContainsKey($key)) { $key = "${key}_p$page" }; $pageOf[$key] = $page; $fromOf[$page] = $(if ($reg -eq '추가') { 1000 + $from } elseif ($reg -eq '양식') { 2000 + $from } elseif ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다. 추가 페이지끼리는 잇는다(추가 4→5 입국 수속→현지 미팅)
         }
         $toc = $item.toc
         if (-not $toc -and $reg -and $regCfg[$reg]) {   # 지역 자동 장은 다음 템플릿 장의 목차 줄 앞에 넣는다(예: 국내 입국 면세 한도 앞)
@@ -353,6 +353,27 @@ try {
                 }
             }
         }
+        # 4-0) 공항 첫만남(기본 4): 표가 길어지거나(항공 여러 개, 결정 212) 비상연락표를 지우면(3명 이상, 결정 209) 표·지도 머리를 위에서부터 원래 간격으로 다시 쌓고,
+        #      지도 칸은 남은 높이에 맞춘다(넣을 그림이 있을 때만 크기를 바꿈, 표를 지웠으면 표 폭으로 넓힘). 사진 넣기 전에 해야 칸에 맞춰 들어간다
+        $nm0 = @(foreach ($x in $new.Shapes) { $x.Name })
+        if ($nm0 -contains '사진_터미널지도' -and $nm0 -contains '지도_머리' -and $nm0 -contains '미팅표') {
+            $mp = $new.Shapes.Item('사진_터미널지도'); $hd = $new.Shapes.Item('지도_머리'); $mt = $new.Shapes.Item('미팅표')
+            $drop = @($item.delete) -contains '비상연락표'; $bottom = $mp.Top + $mp.Height; $g2 = $mp.Top - ($hd.Top + $hd.Height); $hd0 = $hd.Top
+            $y = $null; foreach ($n in '미팅표', '항공표', '비상연락표') { if ($nm0 -contains $n -and -not ($drop -and $n -eq '비상연락표')) {
+                $t = $new.Shapes.Item($n); if ($null -ne $y) { $t.Top = [single]($y + 11) }
+                $th = 0; $tb = $t.Table   # 표 높이는 글을 바꾼 뒤에도 바로 안 바뀌어서, 줄마다 칸 글 높이로 다시 잰다(줄바꿈된 칸만큼 줄을 키움)
+                for ($r = 1; $r -le $tb.Rows.Count; $r++) { $rh = $tb.Rows.Item($r).Height; for ($c = 1; $c -le $tb.Columns.Count; $c++) { $tf = $tb.Cell($r, $c).Shape.TextFrame; $need = $tf.TextRange.BoundHeight + $tf.MarginTop + $tf.MarginBottom; if ($need -gt $rh + 0.5) { $rh = $need } }; if ($rh -gt $tb.Rows.Item($r).Height + 0.5) { $tb.Rows.Item($r).Height = [single]$rh }; $th += $rh }
+                $y = $t.Top + $th } }
+            $hd.Top = [single]($y + 19); $dy = $hd.Top - $hd0
+            foreach ($n in '장식_미팅표시', '장식_미팅표시_글') { if ($nm0 -contains $n) { $s0 = $new.Shapes.Item($n); $s0.Top = [single]($s0.Top + $dy) } }
+            $mp.Top = [single]($hd.Top + $hd.Height + $g2)
+            if ($item.pictures -and $item.pictures.PSObject.Properties.Name -contains '사진_터미널지도') {
+                $mp.LockAspectRatio = 0   # 비율 잠금이면 높이를 줄일 때 폭도 줄어 지도가 왼쪽으로 붙는다(칸 폭은 그대로 두고 그 안 가운데에 맞춤)
+                $mp.Height = [single]($bottom - $mp.Top - $(if ($drop) { 10 } else { 0 }))   # 넓힐 때는 아래 10pt를 쪽 번호와 띄움
+                if ($drop) { $mp.Left = [single]$mt.Left; $mp.Width = [single]$mt.Width }
+                if ($mp.Height -lt 150) { [void]$notes.Add("${nm}: 표가 길어 공항 지도가 작아졌습니다(높이 $([int]$mp.Height)pt). 항공표 줄을 줄이거나 첫만남 장을 항공별로 나누세요(결정 212).") }
+            }
+        }
         # 4) pictures: 사진 칸을 사진으로 채운다 (칸 크기에 맞게 가운데를 잘라 채움)
         #    PowerPoint는 사진을 "첫 번째 빈 사진 칸"에 넣어 버린다. 그러면 빈 목표 칸과 자리·이름을 맞바꿔 정리한다.
         if ($item.pictures) {
@@ -360,6 +381,18 @@ try {
             foreach ($p in $item.pictures.PSObject.Properties) {
                 $ph = $new.Shapes.Item($p.Name); $val = [Environment]::ExpandEnvironmentVariables([string]$p.Value)
                 # 회사 로고는 공개 묶음에 없고 처음 설치 때 {로고}\ 에만 있다(결정 105). 이름만 쓰면(예: "로고_하나투어.png") 거기서 찾는다
+                if ($p.Name -match '로고' -and $val -match '\|') {
+                    $parts = @($val -split '\|' | ForEach-Object { $_.Trim() } | Where-Object { $_ }); $L = $ph.Left; $T = $ph.Top; $W = $ph.Width / $parts.Count; $Hh = $ph.Height; $k = 0; $miss = @()
+                    foreach ($f0 in $parts) {
+                        $f1 = $f0; if ($f1 -notmatch '[\\/]') { $f1 = Join-Path $HB['로고'] $f1 } elseif (-not [IO.Path]::IsPathRooted($f1)) { foreach ($b in $resRoot, (Get-HabiResultDirs $resRoot)['작업']) { if (Test-Path -LiteralPath (Join-Path $b $f1)) { $f1 = Join-Path $b $f1; break } } }
+                        if (-not (Test-Path -LiteralPath $f1)) { $miss += $f0; $k++; continue }
+                        $im = [Drawing.Image]::FromFile((Resolve-Path -LiteralPath $f1).Path); $iw = $im.Width; $ih = $im.Height; $im.Dispose()
+                        $sc = [Math]::Min(($W - 4) / $iw, $Hh / $ih); $lw = $iw * $sc; $lh = $ih * $sc
+                        $logo = $new.Shapes.AddShape(1, $L + $k * $W + ($W - $lw) / 2, $T + ($Hh - $lh) / 2, $lw, $lh); $logo.Fill.UserPicture((Resolve-Path -LiteralPath $f1).Path); $logo.Line.Visible = 0; $logo.Shadow.Visible = 0; $logo.Name = "$($p.Name)_$($k + 1)"; $k++
+                    }
+                    if ($miss.Count) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸에서 뺐습니다: $($miss -join ', ')") }
+                    $ph.Delete(); continue
+                }
                 if ($val -notmatch '[\\/]') { $val = Join-Path $HB['로고'] $val }
                 if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 $($HB['로고'])\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
                 if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { foreach ($b in $resRoot, (Get-HabiResultDirs $resRoot)['작업']) { $g = Join-Path $b $val; if (Test-Path -LiteralPath $g) { $val = $g; break } } }   # 결과 폴더 기준(..\원본\…, 9. 하비 작업 파일\사진\…)·판 19까지 쓴 '사진\…'(결정 183)

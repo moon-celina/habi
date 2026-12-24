@@ -1,13 +1,16 @@
 ﻿# 사진 칸 채우기 도우미 (파이썬 필요 없음). 사용법은 references\사진_고르기.md
 #   쪽에서 사진 주소 뽑기: photo_tool.ps1 -Find "<공식 사이트·사진 쪽 주소>"
 #   사진 내려받기:        photo_tool.ps1 -Get "<사진 주소>" -Out "<저장할 .jpg>"
+#   항공사 로고 받기:     photo_tool.ps1 -Get "<공식 로고 PNG·SVG 주소>" -Out "<결과 폴더>\9. 하비 작업 파일\사진\로고_대한항공.png"  (SVG는 바탕 투명 PNG로 바꿈, 로컬 SVG는 -Svg "<파일>" -Out)
 #   사진 칸 목록·크기:    photo_tool.ps1 -List                 (템플릿에서 바로 읽음)
 #   후보 비교판:          photo_tool.ps1 -Sheet "<사진1>,<사진2>,..." -Slot 사진_호텔_1 -Out "<비교판.png>"
 #   칸 비율로 미리 자르기: photo_tool.ps1 -Crop "<사진>" -Slot 사진_관광지1 -Focus top -Out "<새 파일.jpg>"
+#   체크인 카운터 표시:   photo_tool.ps1 -Counter "인천T2_1번출입구_A카운터쪽.jpg" -From D -To F -Label "대한항공 체크인 D~F" -Out "<결과 폴더>\9. 하비 작업 파일\사진\미팅MAP_대한항공.jpg"
 # -Slot 은 사진 칸 이름(템플릿에서 크기를 읽음) 또는 너비,높이(pt). 템플릿은 스킬의 template\안내문_템플릿.pptx,
 #   내용.json에 "template"을 따로 썼으면 -Template "<그 pptx>"를 같이 적는다.
 # 기록: -Out 이 결과 폴더 틀 안({결과.사진} 등)이면 그 결과 폴더의 {결과.기록}, 틀 밖이면 그 폴더의 기록\, -Out 없으면 {기록}
-param([string]$Find, [string]$Get, [string]$Sheet, [string]$Crop, [Alias('Slot')][string]$SlotText, [switch]$List, [string]$Template,
+param([string]$Find, [string]$Get, [string]$Svg, [string]$Sheet, [string]$Crop, [Alias('Slot')][string]$SlotText, [switch]$List, [string]$Template,
+      [string]$Counter, [string]$From, [string]$To, [string]$Label,
       [ValidateSet('center','top','bottom','left','right')][string]$Focus = 'center', [string]$Out)
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +31,27 @@ if ($Out) { $d = Split-Path $Out -Parent; $r = Find-HabiResultRoot $d; $logDir =
 $logFile = Join-Path $logDir ("photo_tool_{0}.log" -f (Get-Date -Format 'yyMMdd'))
 function Log($m) { Write-Host $m; New-Item -ItemType Directory -Force $logDir | Out-Null; Add-Content $logFile "$(Get-Date -Format 'HH:mm:ss') $m" -Encoding UTF8 }
 function Stop-With($m) { Log "오류: $m"; exit 2 }
+
+# SVG 로고를 바탕 투명 PNG로(결정 213). 이 PC의 Edge를 화면 없이 띄워 찍는다(Edge가 없으면 실패를 알림)
+function Convert-Svg([string]$svg, [string]$png, [int]$W = 1200) {
+    $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $edge) { Stop-With "SVG를 PNG로 바꿀 Edge가 없습니다. 공식 사이트에서 PNG 로고를 찾아 주세요: $svg" }
+    $x = [xml](Get-Content -LiteralPath $svg -Raw -Encoding UTF8); $r = $x.DocumentElement
+    $vb = @("$($r.viewBox)" -split '[ ,]+' | Where-Object { $_ } | ForEach-Object { [double]$_ })
+    $sw = if ($vb.Count -eq 4) { $vb[2] } else { [double]("$($r.width)" -replace '[^\d.]', '') }; $sh = if ($vb.Count -eq 4) { $vb[3] } else { [double]("$($r.height)" -replace '[^\d.]', '') }
+    if (-not ($sw -gt 0 -and $sh -gt 0)) { Stop-With "SVG 크기를 읽지 못했습니다: $svg" }
+    $H = [int][Math]::Ceiling($W * $sh / $sw)
+    $dir = Join-Path $env:TEMP ("habi_svg_" + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $dir | Out-Null
+    try {
+        Copy-Item -LiteralPath $svg (Join-Path $dir 'logo.svg')
+        [IO.File]::WriteAllText((Join-Path $dir 'p.html'), "<html><body style='margin:0;background:transparent'><img src='logo.svg' style='display:block;width:${W}px;height:${H}px'></body></html>")
+        $shot = Join-Path $dir 'shot.png'
+        $p = Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', '--default-background-color=00000000', "--user-data-dir=`"$dir\u`"", "--screenshot=`"$shot`"", "--window-size=$W,$H", "`"$dir\p.html`"" -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch {} }
+        if (-not (Test-Path $shot)) { Stop-With "SVG를 PNG로 바꾸지 못했습니다: $svg" }
+        Copy-Item $shot $png -Force
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
 # 템플릿 pptx(zip)의 쪽 XML에서 사진 칸 크기와, 그 위에 겹쳐 그려지는 도형(가리는 곳)을 읽는다. PowerPoint가 필요 없다
 function Read-Slots([string]$pptx) {
@@ -131,10 +155,15 @@ if ($Get) {
     Need-Out
     $tmp = "$Out.part"
     try { Invoke-WebRequest $Get -UserAgent $ua -UseBasicParsing -OutFile $tmp -TimeoutSec 60 } catch { Remove-Item $tmp -ErrorAction SilentlyContinue; Stop-With "내려받기 실패 ($($_.Exception.Message)): $Get" }
+    $head = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Resolve-Path $tmp).Path), 0, [Math]::Min(400, (Get-Item $tmp).Length))
+    if ($Get -match '\.svg(\?|$)' -or $head -match '<svg') {   # 항공사 로고가 SVG면 바탕 투명 PNG로 바꿔 저장(결정 213)
+        $sv = "$Out.svg"; Move-Item $tmp $sv -Force; $Out = [IO.Path]::ChangeExtension($Out, '.png'); Convert-Svg $sv $Out; Remove-Item $sv
+        $im = [Drawing.Image]::FromFile($Out); Log "저장(SVG→PNG, 바탕 투명): $Out  ($($im.Width) x $($im.Height) px)"; $im.Dispose(); exit 0
+    }
     try { $im = [Drawing.Image]::FromFile((Resolve-Path $tmp).Path); $iw = $im.Width; $ih = $im.Height; $im.Dispose() }
     catch { Remove-Item $tmp -ErrorAction SilentlyContinue; Stop-With "받은 파일이 사진이 아닙니다(webp는 PowerPoint·Windows가 못 읽을 수 있음): $Get" }
     Move-Item $tmp $Out
-    $note = if ($iw -lt 800) { '  ※ 가로 800px 미만: 쓰지 말고 다른 후보를 찾거나 사용자에게 알리세요' } else { '' }
+    $note = if ($iw -lt 800 -and $Out -notmatch '로고') { '  ※ 가로 800px 미만: 쓰지 말고 다른 후보를 찾거나 사용자에게 알리세요' } else { '' }
     Log "저장: $Out  ($iw x $ih px)$note"
     exit 0
 }
@@ -182,4 +211,55 @@ if ($Crop) {
     exit 0
 }
 
-Write-Host '쓸 기능을 고르세요: -List / -Find / -Get / -Sheet / -Crop  (자세한 사용법: references\사진_고르기.md)'
+if ($Svg) { Need-Out; Convert-Svg (Resolve-Path -LiteralPath $Svg).Path $Out; $im = [Drawing.Image]::FromFile($Out); Log "SVG→PNG(바탕 투명): $Out  ($($im.Width) x $($im.Height) px)"; $im.Dispose(); exit 0 }
+
+if ($Counter) {   # 미팅포인트 그림에 그 항공사 체크인 카운터 구역 표시(결정 206). 원본은 그대로 두고 표시한 사본을 -Out에
+    Need-Out
+    $src = $Counter; if (-not (Test-Path -LiteralPath $src)) { $g = Join-Path $HB['안내문.그림'] $src; if (Test-Path -LiteralPath $g) { $src = $g } else { $g = Join-Path $HB['안내문.그림'] "미팅포인트\$Counter"; if (Test-Path -LiteralPath $g) { $src = $g } } }
+    if (-not (Test-Path -LiteralPath $src)) { Stop-With "그림이 없습니다: $Counter" }
+    $name = Split-Path $src -Leaf
+    $tbl = Get-Content -LiteralPath (Join-Path $skill 'template\미팅포인트_카운터좌표.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $info = $tbl.PSObject.Properties[$name].Value
+    if (-not $info) { foreach ($q in $tbl.PSObject.Properties) { if ($q.Name -notlike '_*' -and $name -like "*$([IO.Path]::GetFileNameWithoutExtension($q.Name))*") { $info = $q.Value; break } } }
+    if (-not $info) { Log "카운터 글자가 없는 그림이라 표시하지 않음: $name (인천 T1·T2 그림만 표시). 결과 알림에 적으세요."; exit 3 }
+    $order = 'A','B','C','D','E','F','G','H','J','K','L','M','N'
+    $a = [Array]::IndexOf($order, $From.ToUpper()); $b = [Array]::IndexOf($order, $To.ToUpper())
+    if ($a -lt 0 -or $b -lt 0) { Stop-With "카운터 알파벳은 A~N(I 없음): $From~$To" }
+    if ($a -gt $b) { $t = $a; $a = $b; $b = $t }
+    $pts = @(foreach ($k in $order[$a..$b]) { $c = $info.카운터.$k; New-Object Drawing.PointF ([single]$c[0]), ([single]$c[1]) })
+    $im = [Drawing.Image]::FromFile((Resolve-Path -LiteralPath $src).Path)
+    $bmp = New-Object Drawing.Bitmap $im.Width, $im.Height
+    $g = [Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'
+    $g.DrawImage($im, 0, 0, $im.Width, $im.Height)
+    $band = [Drawing.Color]::FromArgb(110, 255, 140, 0); $edge = [Drawing.Color]::FromArgb(230, 230, 110, 0)
+    if ($pts.Count -eq 1) { $p = $pts[0]; $g.FillEllipse((New-Object Drawing.SolidBrush $band), $p.X - 15, $p.Y - 15, 30, 30); $g.DrawEllipse((New-Object Drawing.Pen $edge, 2), $p.X - 15, $p.Y - 15, 30, 30) }
+    else {
+        $pen = New-Object Drawing.Pen $band, 28; $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'; $g.DrawLines($pen, $pts)
+        $pe = New-Object Drawing.Pen $edge, 2; $pe.DashStyle = 'Dash'; $g.DrawLines($pe, $pts)
+    }
+    # 하나투어 핀은 가리지 않는다: 핀 자리를 원본으로 다시 그린다
+    # 핀 모양(원 + 아래 뾰족한 끝 + 밑 글 상자) 안만 원본으로 다시 그린다. 네모로 되살리면 핀 옆 카운터 글자 위 띠까지 지워진다
+    $pp = $info.핀; $path = New-Object Drawing.Drawing2D.GraphicsPath; $c0 = $pp.원; $path.AddEllipse([single]($c0[0] - $c0[2]), [single]($c0[1] - $c0[2]), [single](2 * $c0[2]), [single](2 * $c0[2]))
+    $path.AddPolygon([Drawing.PointF[]]@(foreach ($q in $pp.끝) { New-Object Drawing.PointF ([single]$q[0]), ([single]$q[1]) })); if ($pp.표) { $t0 = $pp.표; $path.AddRectangle((New-Object Drawing.RectangleF ([single]$t0[0]), ([single]$t0[1]), ([single]$t0[2]), ([single]$t0[3]))) }
+    $path.FillMode = 'Winding'; $g.SetClip($path); $g.DrawImage($im, 0, 0, $im.Width, $im.Height); $g.ResetClip()
+    $pb = $path.GetBounds(); $pin = New-Object Drawing.Rectangle ([int]$pb.X), ([int]$pb.Y), ([int]$pb.Width), ([int]$pb.Height); $pr = @($pin.Left, $pin.Top, $pin.Right, $pin.Bottom)
+    # 글: 구역 위쪽(터미널 안쪽)에, 핀·그림 밖과 겹치지 않게
+    if (-not $Label) { $Label = "체크인 카운터 $($order[$a])~$($order[$b])" }
+    $font = New-Object Drawing.Font('Malgun Gothic', 11, [Drawing.FontStyle]::Bold)
+    $sz = $g.MeasureString($Label, $font); $w = [int]$sz.Width + 14; $h = [int]$sz.Height + 6
+    $cx = ($pts | Measure-Object X -Average).Average; $top = ($pts | Measure-Object Y -Minimum).Minimum
+    $x = [int]($cx - $w / 2); $y = [int]($top - 24 - $h)
+    $box = { New-Object Drawing.Rectangle $x, $y, $w, $h }
+    if ((& $box).IntersectsWith($pin)) { if ($cx -lt ($pr[0] + $pr[2]) / 2) { $x = [int]$pr[0] - $w - 6 } else { $x = [int]$pr[2] + 6 } }
+    $x = [Math]::Max(2, [Math]::Min($x, $im.Width - $w - 2)); $y = [Math]::Max(2, $y)
+    $r = & $box
+    $g.FillRectangle((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(240, 255, 255, 255))), $r); $g.DrawRectangle((New-Object Drawing.Pen $edge, 2), $r)
+    $g.DrawString($Label, $font, (New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 150, 70, 0))), $x + 7, $y + 3)
+    $overlap = $r.IntersectsWith($pin)
+    $ext = [IO.Path]::GetExtension($Out).ToLower(); $fmt = if ($ext -eq '.png') { [Drawing.Imaging.ImageFormat]::Png } else { [Drawing.Imaging.ImageFormat]::Jpeg }
+    $bmp.Save($Out, $fmt); $g.Dispose(); $bmp.Dispose(); $im.Dispose()
+    Log "카운터 표시: $Out  ($name, $($order[$a])~$($order[$b]), 글 '$Label'$(if ($overlap) { ', 글이 핀과 겹침 - 확인' })) → 내용.json pictures 사진_터미널지도에 이 파일을 넣으세요"
+    exit 0
+}
+
+Write-Host '쓸 기능을 고르세요: -List / -Find / -Get / -Sheet / -Crop / -Counter  (자세한 사용법: references\사진_고르기.md)'
