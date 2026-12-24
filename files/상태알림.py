@@ -106,6 +106,52 @@ def is_doing_command(cmd):
     return norm(m.group("qpath") or m.group("path")) == norm(os.path.join(HERE, "상태알림.py"))
 
 
+# ---- 일을 끝낸 말이 질문이면 '질문 있음'(04) (결정 222)
+QUESTION_RE = re.compile(r"(\?|？|까요|나요|[은는인]가요|는지요|실래요|할래요)$")
+QUESTION_MAX = 24   # 말풍선에 보일 질문 길이(넘으면 앞부분 + …)
+
+
+def last_words(ev):
+    """Stop 훅의 마지막 말: 입력 칸 last_assistant_message, 없으면 transcript_path 끝에서 마지막 assistant 글."""
+    t = ev.get("last_assistant_message")
+    if isinstance(t, str) and t.strip():
+        return t
+    p = ev.get("transcript_path")
+    if not p or not os.path.isfile(p):
+        return ""
+    with open(p, "rb") as f:
+        f.seek(max(0, os.path.getsize(p) - 400_000))   # 긴 대화도 끝부분만 읽는다
+        lines = f.read().decode("utf-8", "replace").splitlines()
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") != "assistant":
+            continue
+        c = (d.get("message") or {}).get("content")
+        texts = [c] if isinstance(c, str) else [x.get("text", "") for x in (c or []) if isinstance(x, dict) and x.get("type") == "text"]
+        t = "\n".join(x for x in texts if x and x.strip())
+        if t:
+            return t
+    return ""
+
+
+def question_of(text):
+    """마지막 말이 질문으로 끝나면 그 질문(짧게), 아니면 None."""
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    if not lines:
+        return None
+    last = re.sub(r"[*_`#>]+", "", lines[-1])
+    last = re.sub(r"^\s*(?:[-•]|\d+[.)])\s*", "", last)
+    last = re.sub(r"[\s\"'」』)\].!~]+$", "", last)
+    if not QUESTION_RE.search(last):
+        return None
+    q = re.split(r"(?<=[.!?。])\s+", last)[-1].strip()
+    q = q if q.endswith(("?", "？")) else q + "?"
+    return q if len(q) <= QUESTION_MAX else q[:QUESTION_MAX - 1] + "…"
+
+
 def classify(ev, st):
     """훅 입력 하나 → (상태, 기본 글) 또는 None. st의 실패 횟수도 여기서 고친다."""
     name = ev.get("hook_event_name", "")
@@ -144,7 +190,8 @@ def classify(ev, st):
     if name == "Notification":
         return ("04", None) if ev.get("notification_type") in ("permission_prompt", "elicitation_dialog", "agent_needs_input") else None
     if name == "Stop":
-        return "06", None
+        q = question_of(last_words(ev))
+        return ("04", q) if q else ("06", None)   # 답을 기다리면 '질문 있음'(결정 222)
     if name == "SubagentStop":
         return ("06", None) if ev.get("agent_type") == AGENT else None
     if name == "StopFailure":

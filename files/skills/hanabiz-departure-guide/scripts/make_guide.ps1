@@ -99,6 +99,13 @@ for ($try = 1; -not $app; $try++) {   # PowerPoint가 막 켜지는 중이면 "C
 $mine = @(Get-Process POWERPNT -ErrorAction SilentlyContinue | ForEach-Object Id | Where-Object { $_ -notin $before })
 function Close-PowerPoint { if ($mine.Count) { try { $app.Quit() } catch {}; Start-Sleep 1; foreach ($id in $mine) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
 
+function Find-Pic([string]$v) {   # 그림 칸 경로 찾기(결정 215): 경로를 먼저 찾고, 있는지는 부르는 쪽이 본다. 이름만 → {로고} 먼저, 짧은 경로 → 지금 폴더·결과 폴더·작업 폴더·{안내문.그림}
+    if ([IO.Path]::IsPathRooted($v)) { return $v }
+    $bases = @(); if ($v -notmatch '[\\/]') { $bases += $HB['로고'] } elseif (Test-Path -LiteralPath $v) { return (Resolve-Path -LiteralPath $v).Path }
+    if ($resRoot) { $bases += $resRoot, (Get-HabiResultDirs $resRoot)['작업'], (Get-HabiResultDirs $resRoot)['사진'] }; $bases += $HB['안내문.그림']
+    foreach ($b in $bases) { if ($b) { $g = Join-Path $b $v; if (Test-Path -LiteralPath $g) { return $g } } }
+    if ($v -notmatch '[\\/]') { Join-Path $HB['로고'] $v } else { $v }   # 못 찾음: 알림·오류 글에 보일 경로
+}
 function Shape-Text($sh) {
     if ($sh.HasTable) { $t = $sh.Table; $rows = for ($r = 1; $r -le $t.Rows.Count; $r++) { (@(for ($c = 1; $c -le $t.Columns.Count; $c++) { $t.Cell($r, $c).Shape.TextFrame.TextRange.Text }) -join ' | ') -replace "[`r`v]", ' / ' }; return "TABLE $($t.Rows.Count)x$($t.Columns.Count): " + ($rows -join ' // ') }
     if ($sh.Type -eq 6) { return 'GROUP: ' + (@(foreach ($g in $sh.GroupItems) { if ($g.HasTextFrame -and $g.TextFrame.HasText) { $g.TextFrame.TextRange.Text } }) -join ' ; ') -replace "[`r`v]", ' / ' }
@@ -251,6 +258,21 @@ try {
     foreach ($it in @($cfg.slides)) {
         if ($null -ne $it.add) { $it = [pscustomobject]@{ region = '추가'; from = [int]$it.add; replace = $it.replace; text = $it.text; tables = $it.tables; pictures = $it.pictures; delete = $it.delete; toc = $it.toc }; $packPath['추가'] = $addFile }
         elseif ($it.file) { $fp = [Environment]::ExpandEnvironmentVariables([string]$it.file); if (-not [IO.Path]::IsPathRooted($fp)) { $fp = Join-Path $specDir $fp }; if ($packPath['양식'] -and $packPath['양식'] -ne $fp) { throw "file 장은 한 파일만 쓸 수 있습니다: $fp" }; $packPath['양식'] = $fp; $it = [pscustomobject]@{ region = '양식'; from = [int]$it.from; replace = $it.replace; text = $it.text; tables = $it.tables; pictures = $it.pictures; delete = $it.delete; toc = $it.toc } }
+        # 비상연락망(추가 장의 '비상연락표')에 연락처가 4명을 넘으면 장을 나눈다(결정 216, 209와 이어짐): 앞 장들은 연락처만(장마다 10명까지),
+        # 마지막 장에 남은 연락처(4명 이하) + 숙소·긴급 번호. 이어지는 장은 장제목 '비상연락망 (계속)', 목차 줄 없음. 늘어난 쪽은 아래 4의 배수 맞춤이 셈
+        if ($it.region -eq '추가' -and $it.tables -and $it.tables.PSObject.Properties['비상연락표'] -and @($it.tables.비상연락표).Count -gt 5) {
+            $all = @($it.tables.비상연락표); $head = $all[0]; $rest = @($all | Select-Object -Skip 1); $pg = 0
+            $title = $(if ($it.text -and $it.text.PSObject.Properties['장제목']) { [string]$it.text.장제목 } else { '비상연락망' })
+            while ($rest.Count -gt 0) {
+                $last = $rest.Count -le 4; $take = if ($last) { $rest.Count } else { [Math]::Min(10, $rest.Count - 1) }
+                $c = $it | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+                $c.tables.비상연락표 = @(, $head) + @($rest | Select-Object -First $take); $rest = @($rest | Select-Object -Skip $take)
+                if (-not $last) { $c.delete = @(@($c.delete) | Where-Object { $_ }) + @('Alternate process 7', '숙소표', '긴급번호상자_바탕') }
+                if ($pg -gt 0) { if (-not $c.text) { $c | Add-Member -NotePropertyName text -NotePropertyValue ([pscustomobject]@{}) -Force }; $c.text | Add-Member -NotePropertyName 장제목 -NotePropertyValue "$title (계속)" -Force; $c.toc = $null }
+                [void]$items.Add($c); $pg++
+            }
+            continue
+        }
         [void]$items.Add($it)
     }
     function Item-Key($it) { if ($it.region) { "$($it.region)_$([int]$it.from)" } else { "$([int]$it.from)" } }
@@ -337,6 +359,22 @@ try {
                 foreach ($tr in $targets) { $guard = 0; while (($tr.Find($p.Name)) -and $guard++ -lt 50) { [void]$tr.Replace($p.Name, $val) } }
             }
         }
+        # 1-1) 제공 물품 칸 늘리기(결정 216): 제공_13~16을 쓰면 4줄 × 4칸으로 다시 놓고, 없는 칸은 1번 칸을 본떠 만든다
+        $want = 0; foreach ($q in @($item.text, $item.pictures)) { if ($q) { foreach ($pp in $q.PSObject.Properties) { if ($pp.Name -match '^(사진_)?제공_(\d+)$') { $want = [Math]::Max($want, [int]$Matches[2]) } } } }
+        $nmG = @(foreach ($x in $new.Shapes) { $x.Name })
+        if ($want -gt 16) { throw "${nm}: 제공 물품은 16칸까지입니다(제공_$want). 나머지는 '그 밖에' 한 칸에 모아 적으세요." }
+        if ($want -gt 12 -and $nmG -contains '사진_제공_1' -and $nmG -contains '제공_1') {
+            $p1 = $new.Shapes.Item('사진_제공_1'); $t1 = $new.Shapes.Item('제공_1'); $top = $p1.Top; $bot = 545; $rowsN = [Math]::Ceiling($want / 4)
+            $pitch = ($bot - $top) / $rowsN; $phH = $pitch - $t1.Height - 8; $colW = (374 - 3 * ($new.Shapes.Item('사진_제공_2').Left - $p1.Left - $p1.Width)) / 4; $gap = $new.Shapes.Item('사진_제공_2').Left - $p1.Left - $p1.Width
+            for ($k = 1; $k -le $want; $k++) {
+                $ps = if ($nmG -contains "사진_제공_$k") { $new.Shapes.Item("사진_제공_$k") } else { $d = $p1.Duplicate().Item(1); $d.Name = "사진_제공_$k"; $d }
+                $ts = if ($nmG -contains "제공_$k") { $new.Shapes.Item("제공_$k") } else { $d = $t1.Duplicate().Item(1); $d.Name = "제공_$k"; $d }
+                $col = ($k - 1) % 4; $row = [Math]::Floor(($k - 1) / 4)
+                $ps.Left = [single](23 + $col * ($colW + $gap)); $ps.Top = [single]($top + $row * $pitch); $ps.Width = [single]$colW; $ps.Height = [single]$phH
+                $ts.Left = $ps.Left; $ts.Top = [single]($ps.Top + $phH + 3); $ts.Width = [single]$colW
+            }
+            [void]$notes.Add("${nm}: 제공 물품이 ${want}칸이라 칸을 4줄로 다시 놓았습니다.")
+        }
         # 2) text: 도형 글 전체를 바꾼다 (줄바꿈은 \n)
         if ($item.text) { foreach ($p in $item.text.PSObject.Properties) { Set-Rich $new.Shapes.Item($p.Name).TextFrame.TextRange ([string]$p.Value) -Purple } }
         # 3) tables: 표 내용 [[칸,칸..],..]. 줄 수가 다르면 끝에서 늘리거나 줄인다. null 칸은 그대로 둔다
@@ -352,6 +390,20 @@ try {
                     }
                 }
             }
+        }
+        # 3-1) 일정표 아래가 비면 사진 2장(결정 216): 표 실제 높이를 칸 글로 재서 '일정_안내' 위까지 90pt 넘게 비면 사진_일정_1·2 칸을 만든다.
+        #      사진을 안 줬으면 알림(하비가 사진_선정기준으로 찾아 넣음), 자리가 모자라면 준 사진을 빼고 알림
+        $nmS = @(foreach ($x in $new.Shapes) { $x.Name })
+        if ($nmS -contains '일정표' -and $nmS -contains '일정_안내') {
+            $ts = $new.Shapes.Item('일정표'); $tb = $ts.Table; $th = 0
+            for ($r = 1; $r -le $tb.Rows.Count; $r++) { $rh = $tb.Rows.Item($r).Height; for ($c = 1; $c -le $tb.Columns.Count; $c++) { $tf = $tb.Cell($r, $c).Shape.TextFrame; $rh = [Math]::Max($rh, $tf.TextRange.BoundHeight + $tf.MarginTop + $tf.MarginBottom) }; $th += $rh }
+            $y0 = $ts.Top + $th + 12; $y1 = $new.Shapes.Item('일정_안내').Top - 10; $free = $y1 - $y0
+            $given = @(if ($item.pictures) { @($item.pictures.PSObject.Properties | Where-Object { $_.Name -match '^사진_일정_[12]$' }) })
+            if ($free -ge 90 -and $given.Count) {
+                $h = [Math]::Min($free, 170); $w = (374 - 10) / 2
+                foreach ($k in 1, 2) { $b = $new.Shapes.AddShape(1, [single](23 + ($k - 1) * ($w + 10)), [single]$y0, [single]$w, [single]$h); $b.Fill.ForeColor.RGB = 0xEEEEEE; $b.Line.Visible = 0; $b.Shadow.Visible = 0; $b.Name = "사진_일정_$k" }
+            } elseif ($free -ge 90) { [void]$notes.Add("${nm}: 일정표 아래가 $([int]$free)pt 비어 있습니다. 사진_선정기준으로 일정 속 장소 사진 2장을 pictures 사진_일정_1·2로 넣으세요.")
+            } elseif ($given.Count) { foreach ($g in $given) { $item.pictures.PSObject.Properties.Remove($g.Name) }; [void]$notes.Add("${nm}: 일정표 아래 자리가 $([int][Math]::Max(0, $free))pt뿐이라 일정 사진을 넣지 않았습니다.") }
         }
         # 4-0) 공항 첫만남(기본 4): 표가 길어지거나(항공 여러 개, 결정 212) 비상연락표를 지우면(3명 이상, 결정 209) 표·지도 머리를 위에서부터 원래 간격으로 다시 쌓고,
         #      지도 칸은 남은 높이에 맞춘다(넣을 그림이 있을 때만 크기를 바꿈, 표를 지웠으면 표 폭으로 넓힘). 사진 넣기 전에 해야 칸에 맞춰 들어간다
@@ -384,7 +436,7 @@ try {
                 if ($p.Name -match '로고' -and $val -match '\|') {
                     $parts = @($val -split '\|' | ForEach-Object { $_.Trim() } | Where-Object { $_ }); $L = $ph.Left; $T = $ph.Top; $W = $ph.Width / $parts.Count; $Hh = $ph.Height; $k = 0; $miss = @()
                     foreach ($f0 in $parts) {
-                        $f1 = $f0; if ($f1 -notmatch '[\\/]') { $f1 = Join-Path $HB['로고'] $f1 } elseif (-not [IO.Path]::IsPathRooted($f1)) { foreach ($b in $resRoot, (Get-HabiResultDirs $resRoot)['작업']) { if (Test-Path -LiteralPath (Join-Path $b $f1)) { $f1 = Join-Path $b $f1; break } } }
+                        $f1 = Find-Pic $f0
                         if (-not (Test-Path -LiteralPath $f1)) { $miss += $f0; $k++; continue }
                         $im = [Drawing.Image]::FromFile((Resolve-Path -LiteralPath $f1).Path); $iw = $im.Width; $ih = $im.Height; $im.Dispose()
                         $sc = [Math]::Min(($W - 4) / $iw, $Hh / $ih); $lw = $iw * $sc; $lh = $ih * $sc
@@ -393,7 +445,7 @@ try {
                     if ($miss.Count) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸에서 뺐습니다: $($miss -join ', ')") }
                     $ph.Delete(); continue
                 }
-                if ($val -notmatch '[\\/]') { $val = Join-Path $HB['로고'] $val }
+                $val = Find-Pic $val   # 경로를 먼저 찾고(결과 폴더 기준 짧은 경로 포함) 그다음 있는지 본다(결정 215)
                 if ($p.Name -match '로고' -and -not (Test-Path -LiteralPath $val)) { [void]$notes.Add("${nm}: 로고 파일이 없어 '$($p.Name)' 칸을 지웠습니다($val). 처음 설치 파일의 '로고' 폴더를 $($HB['로고'])\ 에 넣고 다시 만드세요."); $ph.Delete(); continue }
                 if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { foreach ($b in $resRoot, (Get-HabiResultDirs $resRoot)['작업']) { $g = Join-Path $b $val; if (Test-Path -LiteralPath $g) { $val = $g; break } } }   # 결과 폴더 기준(..\원본\…, 9. 하비 작업 파일\사진\…)·판 19까지 쓴 '사진\…'(결정 183)
                 if (-not [IO.Path]::IsPathRooted($val) -and -not (Test-Path -LiteralPath $val)) { $g = Join-Path $HB['안내문.그림'] $val; if (Test-Path -LiteralPath $g) { $val = $g } }   # 사내 그림(예: 미팅포인트\인천T2_….jpg, 결정 164)은 {안내문.그림}에서
@@ -429,12 +481,15 @@ try {
         }
         # 5) delete: 쓰지 않는 도형을 지운다
         if ($item.delete) {
+            $goneDel = @()
             foreach ($n in @($item.delete)) {
-                $sh = $new.Shapes.Item([string]$n)
+                $sh = $null; try { $sh = $new.Shapes.Item([string]$n) } catch {}
+                if (-not $sh) { if ($n -notin $goneDel) { [void]$notes.Add("${nm}: 지울 도형 '$n'이(가) 이 장에 없어 건너뛰었습니다(이름 확인).") }; continue }   # 결정 215: 'TextBox 10 not found'로 멈추지 않음
                 if ($sh.Name -like '*_바탕') {   # 상자(<접두>_<n>_바탕)를 지우면 그 안의 같은 접두 도형(<접두>_<n>_번호 등)과 이름 없는 원·글·선·화살표(바로 위 20pt 안)도 같이 지운다
                     $x1 = $sh.Left; $x2 = $sh.Left + $sh.Width; $y1 = $sh.Top - 20; $y2 = $sh.Top + $sh.Height + 1
-                    $inside = @(foreach ($x in $new.Shapes) { if (($x.Name -match '^(Oval|TextBox|Isosceles Triangle|Rectangle|Connector) \d+$' -or $x.Name -like ($sh.Name -replace '바탕$', '*')) -and $x.Name -ne $sh.Name -and ($x.Left + $x.Width / 2) -ge $x1 -and ($x.Left + $x.Width / 2) -le $x2 -and $x.Top -ge $y1 -and ($x.Top + $x.Height) -le $y2) { $x } })
-                    foreach ($x in $inside) { $x.Delete() }
+                    $pair = $sh.Name -replace '_바탕$', ''   # 짝 글 도형(예: 긴급번호상자_바탕 ↔ 긴급번호상자)은 자리와 상관없이 같이 지운다(결정 215)
+                    $inside = @(foreach ($x in $new.Shapes) { if ($x.Name -eq $pair) { $x; continue }; if (($x.Name -match '^(Oval|TextBox|Isosceles Triangle|Rectangle|Connector) \d+$' -or $x.Name -like ($sh.Name -replace '바탕$', '*')) -and $x.Name -ne $sh.Name -and ($x.Left + $x.Width / 2) -ge $x1 -and ($x.Left + $x.Width / 2) -le $x2 -and $x.Top -ge $y1 -and ($x.Top + $x.Height) -le $y2) { $x } })
+                    foreach ($x in $inside) { $goneDel += $x.Name; $x.Delete() }
                 }
                 $sh.Delete()
             }

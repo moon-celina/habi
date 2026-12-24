@@ -19,6 +19,12 @@ $state  = $HB['상태']
 $posFile = $HB['창위치']
 $logDir = $HB['로그']; New-Item -ItemType Directory -Force $logDir | Out-Null
 $logFile = Join-Path $logDir '하비창.log'
+# 보일 상태(결정 223): '다 됐어요'(06) 뒤 새 일 없이 5분이면 '기다리는 중'(01). '질문 있음'(04)은 답을 기다리니 그대로. 시험이 이 함수만 떼어 부른다
+function Get-ShownState($s, [datetime]$now) {
+    $k = [string]$s.state
+    if ($k -eq '06' -and $s.time) { try { if (($now - [datetime]$s.time).TotalSeconds -ge 300) { return '01' } } catch {} }
+    $k
+}
 function Log($m) { try { Add-Content $logFile "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" -Encoding UTF8 } catch {} }
 
 # 한 번에 하나만 (상태알림.py도 같은 이름으로 켜져 있는지 본다)
@@ -373,12 +379,15 @@ try {
         try {
             if (-not (Test-Path -LiteralPath $state)) { return }
             $w = (Get-Item -LiteralPath $state).LastWriteTimeUtc
-            if ($w -eq $script:lastWrite) { return }
+            if ($w -eq $script:lastWrite) {   # 파일이 그대로여도 '다 됐어요'가 5분 지나면 기다림으로(결정 223)
+                if ($script:lastS) { $k = Get-ShownState $script:lastS (Get-Date); if ($k -ne $script:cur) { Set-HabiState $k; Log "완료 뒤 새 일 없이 5분: $k" } }
+                return
+            }
             $fs = New-Object IO.FileStream($state, 'Open', 'Read', 'ReadWrite, Delete')
             try { $txt = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd() } finally { $fs.Dispose() }
             $s = $txt | ConvertFrom-Json
-            $script:lastWrite = $w
-            if ($s.state) { Set-HabiState ([string]$s.state) }
+            $script:lastWrite = $w; $script:lastS = $s
+            if ($s.state) { Set-HabiState (Get-ShownState $s (Get-Date)) }
             if ($s.doing) { Show-Doing ([string]$s.doing) }
         } catch { }   # 쓰는 중이라 반쪽짜리면 다음 0.5초에 다시 읽는다
     }
@@ -554,7 +563,7 @@ try {
     if (Test-Path -LiteralPath $state) {
         try {
             $s0 = Get-Content -LiteralPath $state -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($s0.state) { Set-HabiState ([string]$s0.state) }
+            if ($s0.state) { Set-HabiState (Get-ShownState $s0 (Get-Date)) }; $script:lastS = $s0
             $script:lastWrite = (Get-Item -LiteralPath $state).LastWriteTimeUtc
             if ($s0.doing -and $s0.time -and ((Get-Date) - [datetime]$s0.time).TotalSeconds -lt 10) { Show-Doing ([string]$s0.doing) } else { $script:lastDoing = [string]$s0.doing }
         } catch { }
