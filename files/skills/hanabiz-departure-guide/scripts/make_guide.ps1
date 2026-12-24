@@ -376,7 +376,10 @@ try {
             [void]$notes.Add("${nm}: 제공 물품이 ${want}칸이라 칸을 4줄로 다시 놓았습니다.")
         }
         # 2) text: 도형 글 전체를 바꾼다 (줄바꿈은 \n)
-        if ($item.text) { foreach ($p in $item.text.PSObject.Properties) { Set-Rich $new.Shapes.Item($p.Name).TextFrame.TextRange ([string]$p.Value) -Purple } }
+        if ($item.text) { foreach ($p in $item.text.PSObject.Properties) {
+            # 판 32에서 '배터리_기내_2'(100Wh 초과 불가)와 합친 칸. 그 전에 만든 내용.json으로 다시 만들 때 멈추지 않게 건너뛴다
+            if ($p.Name -eq '배터리_기내_3' -and '배터리_기내_3' -notin @(foreach ($x in $new.Shapes) { $x.Name })) { [void]$notes.Add("${nm}: '배터리_기내_3' 칸은 새 템플릿에 없어 건너뛰었습니다('배터리_기내_2'와 합침)."); continue }
+            Set-Rich $new.Shapes.Item($p.Name).TextFrame.TextRange ([string]$p.Value) -Purple } }
         # 3) tables: 표 내용 [[칸,칸..],..]. 줄 수가 다르면 끝에서 늘리거나 줄인다. null 칸은 그대로 둔다
         if ($item.tables) {
             foreach ($p in $item.tables.PSObject.Properties) {
@@ -517,6 +520,11 @@ try {
             $o = $origTxt[$x.Name]; if (-not $o) { continue }; $f = Shape-Text $x
             $hit = @($markers | Where-Object { $f.Contains($_) -and $o.Contains($_) -and -not $specRaw.Contains($_) })
             if ($hit.Count) { [void]$leftIssues.Add("${page}쪽: 템플릿 예시 글이 남음 '$($hit -join "', '")' ($($x.Name)) → 이번 행사 내용으로 바꾸거나 지우기") }
+        }
+        # 7-3) 옛 보조배터리 기준(2026-04-20부터 1인 2개, 2027-01-01부터 100Wh 초과 불가)이 남았는지: 판 31까지의 템플릿 글 그대로인 것만 잡는다. 내 양식·옛 내용.json에서 온다(R45)
+        foreach ($x in $new.Shapes) {
+            $f = Shape-Text $x
+            if ($f -match '100Wh 이하 / 가능 \(1인 5개|100Wh 초과 ~ 160Wh 이하 / 항공사 승인|보조배터리 · 여분 배터리\s+160Wh 이하|^160Wh 초과 고용량 배터리$') { [void]$leftIssues.Add("${page}쪽: 옛 보조배터리 기준이 남음 '$f' ($($x.Name)) → 지금 기준(100Wh 이하 1인 2개까지, 100Wh 초과 불가)으로 고치기") }
         }
         Log "채움: $nm"
     }
