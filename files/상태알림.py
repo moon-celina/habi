@@ -428,12 +428,19 @@ def _load(name):
     return m
 
 
+FIX_REASON = "하비가 대신 하지 않는 일입니다. 다른 명령으로 돌아가지 말고, 직원이 직접 할 방법을 알려 주거나 물어볼 부서로 안내하세요(R143)."
+
+
 def guard(ev):
-    try:
-        return _load("복사막기").check(ev, ROOT, HERE)
-    except Exception as e:   # 검사가 고장 나도 하비 일은 멈추지 않는다(로그만)
-        log(f"옮기기 검사 오류: {type(e).__name__}: {e}")
-        return None
+    """(로그 머리, 클로드에게 줄 이유) 또는 None"""
+    for name, head, reason in (("복사막기", "옮기기 막음", GUARD_REASON), ("해결막기", "해결 막음", FIX_REASON)):
+        try:
+            why = _load(name).check(ev, ROOT, HERE)
+            if why:
+                return f"{head}: {why}", f"{reason} ({why})"
+        except Exception as e:   # 검사가 고장 나도 하비 일은 멈추지 않는다(로그만)
+            log(f"{name} 검사 오류: {type(e).__name__}: {e}")
+    return None
 
 
 def heal_hooks():
@@ -484,10 +491,10 @@ def main(argv):
         out = None
         if ev.get("hook_event_name") == "PreToolUse":
             why = guard(ev)
-            if why:   # 하비 기능을 하비 밖으로 옮기려 함(결정 239, R120): 막고 이유를 하비에게
-                log(f"옮기기 막음: {why}")
+            if why:   # 하비 기능 옮기기(결정 239, R120)·대신 하지 않는 일(결정 246, R143): 막고 이유를 하비에게
+                log(why[0])
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                         "permissionDecisionReason": GUARD_REASON + f" ({why})"}}))
+                                                         "permissionDecisionReason": why[1]}}))
                 return
         if ev.get("hook_event_name") in ("SessionStart", "UserPromptSubmit"):
             heal_hooks()

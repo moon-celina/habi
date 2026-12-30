@@ -337,10 +337,12 @@ try {
         if ($pageOf.ContainsKey($key)) { $key = "${key}_p$page" }; $pageOf[$key] = $page; $fromOf[$page] = $(if ($reg -eq '추가') { 1000 + $from } elseif ($reg -eq '양식') { 2000 + $from } elseif ($reg) { -1 } else { $from })   # 지역 장은 단계 번호를 앞 장에 잇지 않는다. 추가 페이지끼리는 잇는다(추가 4→5 입국 수속→현지 미팅)
         }
         $toc = $item.toc
-        if (-not $toc -and $reg -and $regCfg[$reg]) {   # 지역 자동 장은 다음 템플릿 장의 목차 줄 앞에 넣는다(예: 국내 입국 면세 한도 앞)
+        if (-not $toc -and $reg -and $regCfg[$reg]) {   # 지역 자동 장은 뒤에 오는 장 중 목차 줄이 있는 첫 장 앞에 넣는다(예: 국내 입국 면세 한도 앞). MEMO처럼 줄이 없는 장은 건너뛰고, 뒤에 하나도 없으면 앞 장 줄 아래
             $pc = @($regCfg[$reg].장 | Where-Object { [int]$_.from -eq $from -and $_.자동 })
-            $nx = @(for ($k = $ix + 1; $k -lt $items.Count; $k++) { if (-not (Is-Region $items[$k])) { $items[$k]; break } })
-            if ($pc.Count -and $nx.Count) { $toc = [pscustomobject]@{ before = "목차_$(Item-Key $nx[0])"; text = [string]$pc[0].목차 } }
+            if ($pc.Count) {
+                [void]$tocAdds.Add(@{ key = $key; after = ''; before = ''; text = [string]$pc[0].목차
+                    nx = @(for ($k = $ix + 1; $k -lt $items.Count; $k++) { if (-not (Is-Region $items[$k])) { "목차_$(Item-Key $items[$k])" } }); pv = @(for ($k = $ix - 1; $k -ge 0; $k--) { "목차_$(Item-Key $items[$k])" }) })
+            }
         }
         if ($toc) { [void]$tocAdds.Add(@{ key = $key; after = [string]$toc.after; before = [string]$toc.before; text = [string]$toc.text }) }
         $origTxt = @{}; foreach ($x in $new.Shapes) { $origTxt[$x.Name] = Shape-Text $x }
@@ -539,6 +541,10 @@ try {
     function Move-Below($s, $ln, $dy) { foreach ($x in $s.Shapes) { if ($x.Name -like '목차_*' -and [Math]::Abs($x.Left - $ln.Left) -lt 2 -and $x.Top -gt $ln.Top + 1) { $x.Top += $dy } } }
     function Find-Shape($name) { foreach ($s in $pres.Slides) { foreach ($x in $s.Shapes) { if ($x.Name -eq $name) { return @($s, $x) } } } }
     foreach ($q in $tocAdds) {
+        if ($q.ContainsKey('nx')) {
+            $q.before = [string](@($q.nx | Where-Object { Find-Shape $_ })[0]); if (-not $q.before) { $q.after = [string](@($q.pv | Where-Object { Find-Shape $_ })[0]) }
+            if (-not $q.before -and -not $q.after) { [void]$notes.Add("'$($q.text)' 장은 만들었지만 목차에 줄을 넣을 자리가 없어 뺐습니다."); continue }
+        }
         $ref = if ($q.before) { $q.before } else { $q.after }
         $hit = Find-Shape $ref; if (-not $hit) { throw "toc '$ref' 목차 줄을 찾지 못했습니다." }
         $s = $hit[0]; $ln = $hit[1]; $dy = Get-Pitch $s $ln

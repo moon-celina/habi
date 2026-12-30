@@ -77,7 +77,7 @@ foreach ($f in @($man.fonts)) {
 }
 $done = $HB['설치확인']   # 처음 실행 도구 확인 표시: 지우면 다시 설치할 때 한 번 더 확인한다
 $habiFiles = @($HB['상태'], $HB['창위치'], $HB['대화목록'], $HB['설치결과'], $HB['업데이트기록'], $HB['채널'], $HB['건너뛸판'], $HB['안내문.기본템플릿_새판'], $HB['안내문.추가페이지_새판']) + @('하비창.log', '상태알림.log', '상태알림.log.old' | ForEach-Object { Join-Path $HB['로그'] $_ })
-foreach ($d in @($man.logos, $man.images)) { if ($d -and (Test-Path $d)) { Remove-Item $d -Recurse -Force; Say "지움: $d" } }   # 설치가 넣은 회사 로고·사내 그림
+foreach ($d in @($man.logos, $man.images, $HB['업무매뉴얼'], $HB['도구'])) { if ($d -and (Test-Path $d)) { Remove-Item $d -Recurse -Force; Say "지움: $d" } }   # 설치가 넣은 회사 로고·사내 그림·업무매뉴얼 정리본(결정 244), 하비가 받은 화면 도구(결정 246)
 foreach ($p in @($man.shortcut, $man.launcher, $man.usage, $done) + @($habiFiles) + @($man.habiCfg)) { if ($p -and (Test-Path $p)) { Remove-Item $p -Force; Say "지움: $p" } }
 if ($man.habi) { $cd = Join-Path $man.habi '.claude'; if ((Test-Path $cd) -and -not (Get-ChildItem $cd -Force)) { Remove-Item $cd -Force } }   # 우리가 만든 설정만 지운 뒤 비었으면
 # 비었을 때만 지우는 폴더: 로그·기록·하비 프로그램 칸, 로고를 뺀 회사 공통 칸·회사 양식 칸(사용자 파일이 있으면 그대로). 행사별 작업·내 설정은 손대지 않는다
