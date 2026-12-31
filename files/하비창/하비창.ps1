@@ -25,6 +25,26 @@ function Get-ShownState($s, [datetime]$now) {
     if ($k -eq '06' -and $s.time) { try { if (($now - [datetime]$s.time).TotalSeconds -ge 300) { return '01' } } catch {} }
     $k
 }
+# [쓰다듬기 1] 판정(결정 258). 창 없이 시험할 수 있게 계산만. $p = @{ dir; edge; turns }, $x = 하비 그림 상자 기준 가로 자리, $t = 초
+#  좌우 방향이 3번 바뀌면(첫 번째부터 2초 안) $true. $min보다 작은 움직임은 손떨림으로 보고 안 센다. 단추를 누르고 있으면 처음부터
+function New-Pet { @{ dir = 0; edge = $null; turns = @() } }
+function Step-Pet($p, [double]$x, [double]$t, [bool]$pressed, [double]$min = 6) {
+    if ($pressed) { $p.dir = 0; $p.edge = $null; $p.turns = @(); return $false }
+    if ($null -eq $p.edge) { $p.edge = $x; return $false }
+    $d = $x - $p.edge; $way = [Math]::Sign($d)
+    if ($way -eq $p.dir) { $p.edge = $x; return $false }   # 가던 쪽으로 계속
+    if ([Math]::Abs($d) -lt $min) { return $false }
+    $turned = $p.dir -ne 0; $p.dir = $way; $p.edge = $x
+    if (-not $turned) { return $false }
+    $p.turns = @(@($p.turns) + $t | Where-Object { $t - $_ -le 2 })
+    if ($p.turns.Count -lt 3) { return $false }
+    $p.dir = 0; $p.edge = $null; $p.turns = @(); $true
+}
+# 쓰다듬었을 때 할 일: tickle(간지러워요) / fly(게임 열기) / ''(간지러워요 직후 1초: 계속 문지르다 바로 열리지 않게)
+function Get-PetAct($last, [double]$t, [bool]$open) {
+    if ($null -ne $last -and $t - $last -lt 1) { return '' }
+    if (-not $open -and $null -ne $last -and $t - $last -le 10) { 'fly' } else { 'tickle' }
+}
 function Log($m) { try { Add-Content $logFile "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" -Encoding UTF8 } catch {} }
 
 # 한 번에 하나만 (상태알림.py도 같은 이름으로 켜져 있는지 본다)
@@ -263,8 +283,9 @@ $xaml = @'
       </Border>
     </Grid>
     <Grid x:Name="Stage" Canvas.Left="{SX}" Canvas.Top="{TOP}" Width="{SIZE}" Height="{SIZE}" Cursor="SizeAll" Background="#01FFFFFF">
-      <Grid x:Name="L0"><Image RenderOptions.BitmapScalingMode="HighQuality"/></Grid>
-      <Grid x:Name="L1"><Image RenderOptions.BitmapScalingMode="HighQuality"/></Grid>
+      <!-- [쓰다듬기 2] Pet = 새싹 판정(투명). 그림과 같은 판 안이라 둥실 움직임을 저절로 따라간다 -->
+      <Grid x:Name="L0"><Image RenderOptions.BitmapScalingMode="HighQuality"/><Ellipse x:Name="Pet0" Fill="Transparent" Cursor="Hand" HorizontalAlignment="Left" VerticalAlignment="Top"/></Grid>
+      <Grid x:Name="L1"><Image RenderOptions.BitmapScalingMode="HighQuality"/><Ellipse x:Name="Pet1" Fill="Transparent" Cursor="Hand" HorizontalAlignment="Left" VerticalAlignment="Top"/></Grid>
       <Grid.ContextMenu>
         <!-- 우클릭 메뉴 A안 흰 카드(결정 145·146, 수치는 하비_메뉴시안_v1\디자인_명세.md). 나타날 때 효과 없음. Margin 12 = 그림자 자리 -->
         <ContextMenu x:Name="Menu" HasDropShadow="False" Placement="MousePoint" HorizontalOffset="-12" VerticalOffset="-12"
@@ -328,9 +349,14 @@ try {
     Log ("말풍선 기준(크기 $Size, 말풍선 높이 29): " + (($img.Keys | Sort-Object | ForEach-Object { "$_=$([Math]::Round($anim.LeftReach($_, $contour[$_], $Size, 0.62 * $Size - 14.5, 0.62 * $Size + 14.5), 1))" }) -join ' '))
     $script:cur = $null; $script:lastDoing = ''; $script:lastWrite = [datetime]::MinValue
 
+    # [쓰다듬기 3] 새싹 가운데(256px 그림에서 잰 값)와 판정 반지름(48×34, 새싹은 약 25×16). 그림을 바꾸면 다시 잰다
+    $sprout = @{ '01' = 135, 46; '02' = 136, 43; '03' = 105, 55; '04' = 132, 44; '05' = 143, 43; '06' = 135, 44; '07' = 122, 58 }
+    $pets = $win.FindName('Pet0'), $win.FindName('Pet1'); $petU = $Size / 256
+    foreach ($e in $pets) { $e.Width = 96 * $petU; $e.Height = 68 * $petU }
+    function Place-Pet($k) { foreach ($e in $pets) { $e.Margin = [Windows.Thickness]::new(($sprout[$k][0] - 48) * $petU, ($sprout[$k][1] - 34) * $petU, 0, 0) } }
     function Set-HabiState($k) {
         if (-not $img.ContainsKey($k) -or $k -eq $script:cur) { return }
-        $anim.SetState($k, $img[$k], $names[$k]); $script:cur = $k; Place-Doing
+        $anim.SetState($k, $img[$k], $names[$k]); $script:cur = $k; Place-Doing; Place-Pet $k   # [쓰다듬기 4]
     }
     # 오른쪽 끝 고정 = 그림 상자 왼쪽 + 이 상태 기준 - 간격, 글이 길면 왼쪽으로만 늘어남. 세로 가운데 = 그림 높이 62%(모든 상태 같음)
     function Place-Doing {
@@ -440,6 +466,28 @@ try {
         if (-not $Py) { Log '대화 열기: 파이썬을 못 찾음'; return }
         try { Start-Process $Py -ArgumentList @("`"$talkPy`"", '--talk', $which) -WindowStyle Hidden; Log "대화 열기: $which" } catch { Log "대화 열기 오류: $_" }
     }
+    # [쓰다듬기 5] 첫 쓰다듬기 "간지러워요" → 10초 안에 한 번 더 → 게임(하비놀이.ps1, 따로 도는 프로그램)
+    $script:pet = New-Pet; $script:petLast = $null; $script:game = $null; $petClock = [Diagnostics.Stopwatch]::StartNew()
+    function Get-GamePos {   # 하비 창 바로 위(말풍선을 안 가림), 자리가 없으면 옆·아래. 496×310 = 게임 창 바깥 크기(배율 100%)
+        $r = Get-Rect; $k = [Windows.Media.VisualTreeHelper]::GetDpi($win).DpiScaleX; $w = [int](496 * $k); $h = [int](310 * $k)
+        $bl = [Habi.Place]::Blockers([string[]]$avoidNames); $bl.Add($r)
+        [Habi.Place]::Choose($r.L + [int](($script:SX + $Size) * $k) - $w, $r.T - $h - [int](8 * $k), $w, $h, $bl, [int](8 * $k))
+    }
+    function Open-Game {
+        $f = Join-Path $PSScriptRoot '하비놀이.ps1'; if (-not (Test-Path -LiteralPath $f)) { Log '게임 파일 없음'; return }
+        # -Owner: 이 창이 닫히거나 업데이트로 꺼지면 게임도 스스로 닫힘. -Seen: 지금 상태(이미 '다 됐어요'였으면 알리지 않게)
+        $at = (Get-GamePos) -join ','; $more = "-Owner $PID -Seen $(if ($script:lastS.state) { $script:lastS.state } else { 'none' })"; if ($Py) { $more += " -Py `"$Py`"" }
+        $script:game = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -File `"$f`" -At `"$at`" $more"
+        Log "게임 열기: $at (PID $($script:game.Id))"
+    }
+    function Move-Pet([double]$x, [double]$t, [bool]$pressed) {
+        if (-not (Step-Pet $script:pet $x $t $pressed (6 * $Size / 128))) { return }
+        $act = Get-PetAct $script:petLast $t ($script:game -and -not $script:game.HasExited)
+        if ($act -eq 'tickle') { $script:petLast = $t; Show-Line '간지러워요' }
+        elseif ($act -eq 'fly') { $script:petLast = $null; Show-Line '한 번 날아 볼까요?'; Open-Game }
+    }
+    foreach ($e in $pets) { $e.Add_MouseMove({ param($s, $e)
+        try { Move-Pet $e.GetPosition($stage).X $petClock.Elapsed.TotalSeconds ($e.LeftButton -eq 'Pressed' -or $e.RightButton -eq 'Pressed') } catch { Log "쓰다듬기 오류: $_" } }) }
     $stage.Add_MouseLeftButtonDown({
         param($s, $e)
         if ($e.ClickCount -ge 2) { Open-Talk 'last'; return }   # 두 번 누르면 마지막 하비 대화로
